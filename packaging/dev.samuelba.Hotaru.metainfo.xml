@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.samuelba.Hotaru</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Hotaru</name>
+  <summary>Find the devices on your network</summary>
+  <description>
+    <p>
+      Hotaru sweeps your network and shows every device that answers: its address, name, maker
+      and the services it offers. Scan a range or a whole subnet in seconds, see what changed since
+      the last scan, and wake sleeping machines. The same scanner runs from the command line.
+    </p>
+    <ul>
+      <li>Fast ping sweep of address ranges and subnets</li>
+      <li>Port scan with sensible presets</li>
+      <li>Device names from mDNS, SSDP and NetBIOS</li>
+      <li>MAC address vendors</li>
+      <li>Service detection: HTTP page titles, TLS certificates and SSH banners</li>
+      <li>Scan history that shows what changed</li>
+      <li>Wake-on-LAN</li>
+      <li>Export to CSV, JSON and plain text</li>
+      <li>A command-line interface for scripts</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">dev.samuelba.Hotaru.desktop</launchable>
+  <url type="homepage">https://samuelba.dev/hotaru</url>
+  <url type="bugtracker">https://github.com/samuelba/hotaru/issues</url>
+  <url type="vcs-browser">https://github.com/samuelba/hotaru</url>
+  <developer id="dev.samuelba">
+    <name>Samuel Bachmann</name>
+  </developer>
+  <provides>
+    <binary>hotaru</binary>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>Utility</category>
+  </categories>
+  <branding>
+    <color type="primary" scheme_preference="light">#f4efe6</color>
+    <color type="primary" scheme_preference="dark">#16181d</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+</component>

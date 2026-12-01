@@ -1,0 +1,117 @@
+<h1 align="center">Hotaru</h1>
+
+<p align="center">
+  <img src="packaging/icons/hicolor/scalable/apps/dev.samuelba.Hotaru.svg" width="96" alt="Hotaru logo">
+</p>
+
+<p align="center">
+  <a href="https://github.com/samuelba/hotaru/actions/workflows/ci.yml"><img src="https://github.com/samuelba/hotaru/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/samuelba/hotaru/releases/latest"><img src="https://img.shields.io/github/v/release/samuelba/hotaru" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/samuelba/hotaru" alt="License"></a>
+</p>
+
+Hotaru (蛍, firefly) is a friendly network scanner for Linux. Type a range or pick your network,
+press **Scan**, and the devices on it light up as they answer: their names, vendors, open ports
+and what runs behind them. More at [samuelba.dev/hotaru](https://samuelba.dev/hotaru).
+
+![Hotaru's window: networks, saved ranges and past scans on the left, the hosts of a home network in the middle with type icons, names, vendors, pings and open ports, and a NAS's details on the right](docs/screenshots/results.webp)
+
+## Install
+
+```sh
+curl -fsSL https://samuelba.dev/hotaru/install.sh | sh
+```
+
+The script installs Hotaru for your user, without sudo, to `~/.local/bin/hotaru`, with its desktop
+entry and icons. Run it again to update. Uninstall with:
+
+```sh
+curl -fsSL https://samuelba.dev/hotaru/install.sh | sh -s -- --uninstall
+```
+
+When `minisign` or `rsign` is installed, the script checks the release's signature before
+installing anything.
+
+Hotaru needs no root. It pings over the unprivileged ICMP socket Linux offers to the groups in
+`net.ipv4.ping_group_range`, which Fedora, Ubuntu and most other distributions allow for everyone.
+Where pings are not allowed, it knocks on common TCP ports instead and says so.
+
+### Updates
+
+Hotaru looks for a newer release when it starts and once a day while it runs. When one is out, a
+banner offers **Update**, which installs it in place after checking that the release is signed by
+the release key, then **Restart**. **About Hotaru** checks on request. Turn the daily check off in
+**Settings**. From a terminal, `hotaru self-update` does the same.
+
+## What it finds
+
+| | |
+|---|---|
+| **Who is there** | Pings and TCP knocks across addresses, ranges (`10.0.0.1-50`), subnets (`192.168.1.0/24`) and host names, many at once. A host that answers ARP but ignores both still shows up. |
+| **Names** | Reverse DNS, mDNS/Bonjour (“Living Room TV”), UPnP descriptions and NetBIOS names. |
+| **Vendors and types** | The maker from the hardware address (IEEE registry, bundled), and a guess at what the device is: router, printer, NAS, TV, speaker, camera, phone, computer, smart home. |
+| **Ports** | Presets from *Quick* to *1–1024*, or your own list such as `22,80,8000-8100`. Ports that do not answer at all are listed as filtered. |
+| **Services** | Web page titles and servers, TLS certificates (who issued them, when they expire), SSH versions and other greetings. |
+| **What changed** | Each finished scan is kept. The next scan of the same targets marks devices that are **New**, **Gone**, **Moved** to another address, or whose **Ports** changed. |
+
+Select a host to see everything about it, give it a name of your own, open it in the browser,
+an SSH terminal, the file manager (SMB) or a remote desktop client, copy its address, send it a
+Wake-on-LAN packet, or watch a live ping. **Settings** adds commands of your own, such as
+`remmina -c rdp://{ip}`.
+
+**Export** writes the rows in view as CSV, JSON, text or an `ip:port` list.
+
+### Keys
+
+| Key | Does |
+|---|---|
+| F5, Enter in the target line | Scan |
+| Esc | Stop the scan, close a dialog or the details |
+| ↑ ↓ | Pick the previous or next host |
+| Ctrl+L | Edit the targets |
+| Ctrl+F | Search |
+| Ctrl+C | Copy the selected address |
+| Ctrl+E | Export as CSV |
+| Ctrl+, | Settings |
+
+## The command line
+
+```sh
+hotaru scan                                  # this machine's network
+hotaru scan 192.168.1.0/24 -p web -f json    # web ports, as JSON
+hotaru scan Office --all -f csv -o office.csv
+hotaru ranges add Office 10.20.0.0/22
+hotaru networks
+hotaru wake aa:bb:cc:dd:ee:ff
+```
+
+`hotaru scan --help` lists every option. Progress goes to standard error, results to standard
+output.
+
+Only scan networks you own or are allowed to scan.
+
+## Build from source
+
+Install Rust (the stable toolchain) and the development files for xkbcommon and Wayland
+(`libxkbcommon-devel wayland-devel` on Fedora, `libxkbcommon-dev libwayland-dev` on Debian and
+Ubuntu), then:
+
+```sh
+cargo build --release
+./target/release/hotaru
+```
+
+| Crate | What it holds |
+|---|---|
+| `hotaru` | The window (iced), the command line, settings and desktop integration |
+| `hotaru-scan` | The scan engine: targets, pings, ports, names, discovery, services, export and history |
+| `hotaru-ui` | Design tokens and controls |
+| `hotaru-update` | Release checks and signed self-updates |
+
+`cargo test --workspace` runs the tests. `HOTARU_PREVIEW=<folder> cargo test -p hotaru preview`
+also writes pictures of the window, drawn without a display, to that folder.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The icons in `assets/icons` are from [Lucide](https://lucide.dev)
+(ISC). Vendor names come from the IEEE registration authority's public registry.

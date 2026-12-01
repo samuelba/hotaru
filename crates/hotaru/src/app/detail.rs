@@ -1,0 +1,498 @@
+//! The selected host in full: what it is called, how to reach it, what it runs, and buttons to
+//! open, copy, wake or keep pinging it.
+
+use hotaru_scan::device::{self, Kind};
+use hotaru_scan::host::{Service, Tls};
+use hotaru_scan::{Host, ports};
+use hotaru_ui::icon::Icon;
+use hotaru_ui::widget::{icon_button, secondary_button, small_icon_button};
+use hotaru_ui::{GLOW, Palette, space};
+use iced::mouse;
+use iced::widget::canvas::{self, Frame, Path, Stroke};
+use iced::widget::{Canvas, column, container, row, rule, scrollable, text, text_input};
+use iced::{Alignment, Element, Length, Point, Rectangle, Renderer, Theme};
+
+use super::{App, LivePing, Message, style, table, view};
+use crate::desktop::open;
+
+const WIDTH: f32 = 360.0;
+const SPARK_HEIGHT: f32 = 56.0;
+
+pub fn view<'a>(app: &'a App, host: &'a Host) -> Element<'a, Message> {
+    let palette = app.palette;
+    let kind = device::classify(host, &app.known);
+    let mac = host.mac.or_else(|| app.inventory.mac_of(host.ip));
+    let title = app
+        .inventory
+        .label(host.ip, host.mac)
+        .or(host.name())
+        .map_or_else(|| host.ip.to_string(), str::to_owned);
+
+    let mut heading = column![
+        text(title).size(18),
+        text(kind_line(host, kind))
+            .size(12)
+            .style(style::muted(palette)),
+    ]
+    .spacing(2)
+    .width(Length::Fill);
+    if let Some(change) = app.results.changes.get(&host.ip) {
+        let (label, tone) = table::change_badge(palette, change);
+        heading = heading.push(style::badge(label, tone));
+    }
+    let top = row![
+        style::icon(
+            style::kind_icon(kind),
+            28.0,
+            if host.alive { GLOW } else { palette.muted }
+        ),
+        heading,
+        icon_button(
+            Icon::Close,
+            "Close",
+            palette,
+            false,
+            Some(Message::Deselect)
+        ),
+    ]
+    .spacing(space::M)
+    .align_y(Alignment::Start);
+
+    let label = text_input("Give it a name…", &app.label_draft)
+        .on_input(Message::LabelEdited)
+        .on_submit(Message::LabelSaved)
+        .padding([6.0, space::S])
+        .size(13)
+        .style(style::input(palette, false));
+
+    let mut body = column![top, label].spacing(space::M);
+    body = body.push(actions(app, host, mac));
+    body = body.push(facts(app, host, mac));
+    if !host.open.is_empty() || !host.filtered.is_empty() {
+        body = body.push(services(palette, host));
+    }
+    if let Some(mdns) = &host.mdns
+        && !mdns.services.is_empty()
+    {
+        body = body.push(group(
+            palette,
+            "Announces",
+            vec![
+                text(mdns.services.join("  ·  "))
+                    .size(12)
+                    .style(style::muted(palette))
+                    .into(),
+            ],
+        ));
+    }
+    body = body.push(live_ping(
+        palette,
+        app.live_ping.as_ref().filter(|live| live.ip == host.ip),
+    ));
+
+    container(scrollable(body.padding(space::M)).height(Length::Fill))
+        .width(WIDTH)
+        .height(Length::Fill)
+        .style(style::panel(palette))
+        .into()
+}
+
+fn kind_line(host: &Host, kind: Kind) -> String {
+    let mut parts = vec![host.ip.to_string()];
+    if kind != Kind::Unknown {
+        parts.push(kind.label().to_owned());
+    }
+    if !host.alive {
+        parts.push("not answering".to_owned());
+    }
+    parts.join(" · ")
+}
+
+fn actions<'a>(
+    app: &'a App,
+    host: &'a Host,
+    mac: Option<hotaru_scan::Mac>,
+) -> Element<'a, Message> {
+    let palette = app.palette;
+    let mut buttons: Vec<Element<'a, Message>> = open::actions(host)
+        .into_iter()
+        .map(|action| {
+            let label = action.label.clone();
+            secondary_button(label, palette, Message::Open(action))
+        })
+        .collect();
+    for opener in &app.settings.openers {
+        if let Some(action) = open::custom(&opener.name, &opener.command, host) {
+            buttons.push(secondary_button(
+                opener.name.clone(),
+                palette,
+                Message::Open(action),
+            ));
+        }
+    }
+    buttons.push(secondary_button(
+        "Copy address",
+        palette,
+        Message::Copy(host.ip.to_string()),
+    ));
+    if let Some(mac) = mac {
+        buttons.push(secondary_button("Wake", palette, Message::Wake(mac)));
+    }
+    let mut lines = column![].spacing(space::S);
+    let mut line = row![].spacing(space::S);
+    let mut count = 0;
+    for button in buttons {
+        if count == 3 {
+            lines = lines.push(line);
+            line = row![].spacing(space::S);
+            count = 0;
+        }
+        line = line.push(button);
+        count += 1;
+    }
+    lines.push(line).into()
+}
+
+fn facts<'a>(app: &'a App, host: &'a Host, mac: Option<hotaru_scan::Mac>) -> Element<'a, Message> {
+    let palette = app.palette;
+    let mut lines: Vec<(&str, String, bool)> = vec![("Address", host.ip.to_string(), true)];
+    if let Some(mac) = mac {
+        let note = if host.mac.is_none() {
+            " (last seen)"
+        } else {
+            ""
+        };
+        lines.push(("MAC", format!("{mac}{note}"), true));
+        if mac.is_local() {
+            lines.push(("", "A private address the device made up".to_owned(), false));
+        }
+    }
+    if let Some(vendor) = &host.vendor {
+        lines.push(("Vendor", vendor.clone(), false));
+    }
+    if let Some(model) = host.model() {
+        lines.push(("Model", model, false));
+    }
+    if let Some(name) = &host.hostname {
+        lines.push(("DNS name", name.clone(), true));
+    }
+    if let Some(name) = host.mdns.as_ref().and_then(|mdns| mdns.name.as_ref()) {
+        lines.push(("mDNS name", format!("{name}.local"), true));
+    }
+    if let Some(netbios) = &host.netbios {
+        let group = netbios
+            .group
+            .as_ref()
+            .map(|group| format!(" in {group}"))
+            .unwrap_or_default();
+        lines.push(("NetBIOS", format!("{}{group}", netbios.name), false));
+    }
+    if let Some(upnp) = &host.upnp
+        && let Some(kind) = &upnp.device_type
+    {
+        lines.push(("UPnP", kind.clone(), false));
+    }
+    if let Some(ping) = host.ping.filter(|ping| ping.received > 0) {
+        lines.push((
+            "Ping",
+            format!(
+                "{:.1} ms (from {:.1} to {:.1}) · {:.0}% lost",
+                ping.rtt_ms,
+                ping.min_ms,
+                ping.max_ms,
+                ping.loss() * 100.0
+            ),
+            false,
+        ));
+        if let Some(ttl) = ping.ttl {
+            lines.push(("TTL", ttl.to_string(), false));
+        }
+    }
+    if let Some(seen) = app.inventory.get(host.ip, host.mac) {
+        lines.push(("First seen", view::date(seen.first_seen), false));
+    }
+    let rows = lines.into_iter().map(|(label, value, copy)| {
+        let mut line = row![
+            text(label).size(12).style(style::muted(palette)).width(84),
+            text(value.clone()).size(13).width(Length::Fill),
+        ]
+        .spacing(space::S)
+        .align_y(Alignment::Center);
+        if copy {
+            line = line.push(small_icon_button(
+                Icon::Copy,
+                "Copy",
+                palette,
+                Some(Message::Copy(value)),
+            ));
+        }
+        line.into()
+    });
+    group(palette, "Details", rows.collect())
+}
+
+fn services(palette: Palette, host: &Host) -> Element<'_, Message> {
+    let mut items: Vec<Element<'_, Message>> = Vec::new();
+    for open in &host.open {
+        let name = ports::service_name(open.port).unwrap_or("");
+        let mut entry = column![
+            row![
+                text(open.port.to_string())
+                    .size(13)
+                    .font(style::MONO)
+                    .width(56),
+                text(name).size(13).style(style::muted(palette)),
+            ]
+            .spacing(space::S)
+        ]
+        .spacing(2);
+        if let Some(service) = &open.service {
+            for line in service_lines(service) {
+                entry = entry.push(
+                    row![text("").width(56), text(line).size(12).width(Length::Fill)]
+                        .spacing(space::S),
+                );
+            }
+            if let Some(tls) = tls_of(service) {
+                let (note, tone) = expiry(palette, tls);
+                entry = entry
+                    .push(row![text("").width(56), style::badge(note, tone)].spacing(space::S));
+            }
+        }
+        items.push(entry.into());
+    }
+    if !host.filtered.is_empty() {
+        items.push(
+            text(format!(
+                "Filtered (no answer): {}",
+                host.filtered
+                    .iter()
+                    .map(u16::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ))
+            .size(12)
+            .style(style::muted(palette))
+            .into(),
+        );
+    }
+    group(palette, "Open ports", items)
+}
+
+fn service_lines(service: &Service) -> Vec<String> {
+    match service {
+        Service::Http(http) => {
+            let mut lines = Vec::new();
+            if let Some(title) = &http.title {
+                lines.push(format!("“{title}”"));
+            }
+            let mut status = format!("HTTP {}", http.status);
+            if let Some(server) = &http.server {
+                status = format!("{status} · {server}");
+            }
+            lines.push(status);
+            if let Some(tls) = &http.tls {
+                lines.push(certificate(tls));
+            }
+            lines
+        }
+        Service::Tls(tls) => vec![certificate(tls)],
+        Service::Ssh { version } => vec![version.clone()],
+        Service::Banner { text } => vec![text.clone()],
+    }
+}
+
+fn tls_of(service: &Service) -> Option<&Tls> {
+    match service {
+        Service::Http(http) => http.tls.as_ref(),
+        Service::Tls(tls) => Some(tls),
+        _ => None,
+    }
+}
+
+fn certificate(tls: &Tls) -> String {
+    let issuer = if tls.self_signed {
+        "self-signed".to_owned()
+    } else {
+        format!("by {}", tls.issuer)
+    };
+    format!("Certificate for {} {issuer}", tls.subject)
+}
+
+fn expiry(palette: Palette, tls: &Tls) -> (String, iced::Color) {
+    let now = jiff::Timestamp::now().as_second();
+    let days = (tls.not_after - now) / 86_400;
+    let until = view::date(tls.not_after);
+    match days {
+        ..0 => (format!("Expired {until}"), palette.danger),
+        0..30 => (format!("Expires {until}"), palette.warning),
+        _ => (format!("Valid until {until}"), palette.success),
+    }
+}
+
+fn group<'a>(
+    palette: Palette,
+    title: &'a str,
+    items: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    column![
+        rule::horizontal(1).style(move |_| rule::Style {
+            color: palette.border,
+            radius: 0.0.into(),
+            fill_mode: rule::FillMode::Full,
+            snap: true,
+        }),
+        text(title.to_uppercase())
+            .size(11)
+            .style(style::muted(palette)),
+        column(items).spacing(space::S),
+    ]
+    .spacing(space::S)
+    .into()
+}
+
+fn live_ping(palette: Palette, live: Option<&LivePing>) -> Element<'_, Message> {
+    let mut items: Vec<Element<'_, Message>> = vec![
+        row![
+            text(match live {
+                Some(live) => summary(live),
+                None => "Ping once a second to watch how the connection holds.".to_owned(),
+            })
+            .size(12)
+            .style(style::muted(palette))
+            .width(Length::Fill),
+            secondary_button(
+                if live.is_some() { "Stop" } else { "Start" },
+                palette,
+                Message::ToggleLivePing,
+            ),
+        ]
+        .spacing(space::S)
+        .align_y(Alignment::Center)
+        .into(),
+    ];
+    if let Some(live) = live {
+        items.push(
+            Canvas::new(Sparkline {
+                samples: live.samples.iter().copied().collect(),
+                palette,
+            })
+            .width(Length::Fill)
+            .height(SPARK_HEIGHT)
+            .into(),
+        );
+    }
+    group(palette, "Live ping", items)
+}
+
+fn summary(live: &LivePing) -> String {
+    let answered: Vec<f32> = live.samples.iter().flatten().copied().collect();
+    let lost = live.samples.len() - answered.len();
+    match answered.last() {
+        None if live.samples.is_empty() => "Waiting for the first answer…".to_owned(),
+        None => format!("No answer to {lost} pings"),
+        Some(last) => {
+            #[allow(clippy::cast_precision_loss)]
+            let average = answered.iter().sum::<f32>() / answered.len() as f32;
+            format!("{last:.1} ms now · {average:.1} ms on average · {lost} lost")
+        }
+    }
+}
+
+/// Round trip times over the last minute; lost pings are red ticks.
+#[derive(Debug)]
+struct Sparkline {
+    samples: Vec<Option<f32>>,
+    palette: Palette,
+}
+
+impl<Message> canvas::Program<Message> for Sparkline {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &(),
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let highest = self
+            .samples
+            .iter()
+            .flatten()
+            .copied()
+            .fold(1.0_f32, f32::max);
+        #[allow(clippy::cast_precision_loss)]
+        let step = bounds.width / (super::LIVE_PING_SAMPLES - 1) as f32;
+        let y = |rtt: f32| bounds.height - 4.0 - (rtt / highest) * (bounds.height - 8.0);
+        let mut line = canvas::path::Builder::new();
+        let mut drawing = false;
+        for (index, sample) in self.samples.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss)]
+            let x = index as f32 * step;
+            if let Some(rtt) = sample {
+                let point = Point::new(x, y(*rtt));
+                if drawing {
+                    line.line_to(point);
+                } else {
+                    line.move_to(point);
+                    drawing = true;
+                }
+            } else {
+                drawing = false;
+                frame.stroke(
+                    &Path::line(
+                        Point::new(x, bounds.height - 10.0),
+                        Point::new(x, bounds.height),
+                    ),
+                    Stroke::default()
+                        .with_color(self.palette.danger)
+                        .with_width(2.0),
+                );
+            }
+        }
+        frame.stroke(
+            &line.build(),
+            Stroke::default().with_color(GLOW).with_width(1.5),
+        );
+        vec![frame.into_geometry()]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::net::Ipv4Addr;
+
+    use super::*;
+
+    #[test]
+    fn live_ping_summaries_read_well() {
+        let mut live = LivePing {
+            ip: Ipv4Addr::LOCALHOST,
+            samples: VecDeque::new(),
+        };
+        assert_eq!(summary(&live), "Waiting for the first answer…");
+        live.samples.extend([None, None]);
+        assert_eq!(summary(&live), "No answer to 2 pings");
+        live.samples.extend([Some(2.0), Some(4.0)]);
+        assert_eq!(summary(&live), "4.0 ms now · 3.0 ms on average · 2 lost");
+    }
+
+    #[test]
+    fn certificates_tell_who_signed_them_and_when_they_end() {
+        let tls = Tls {
+            subject: "nas".to_owned(),
+            issuer: "nas".to_owned(),
+            names: vec![],
+            not_after: 0,
+            self_signed: true,
+        };
+        assert_eq!(certificate(&tls), "Certificate for nas self-signed");
+        let (note, tone) = expiry(Palette::DARK, &tls);
+        assert!(note.starts_with("Expired"));
+        assert_eq!(tone, Palette::DARK.danger);
+    }
+}

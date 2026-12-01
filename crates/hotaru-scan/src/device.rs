@@ -1,0 +1,380 @@
+//! A best guess at what kind of device a host is, from what it announces, its vendor and its
+//! open ports.
+
+use std::net::Ipv4Addr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::host::{Host, Mac};
+use crate::interfaces;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Kind {
+    ThisComputer,
+    Router,
+    Printer,
+    Tv,
+    Speaker,
+    Camera,
+    Nas,
+    Phone,
+    Computer,
+    Server,
+    SmartHome,
+    #[default]
+    Unknown,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::ThisComputer => "This computer",
+            Kind::Router => "Router",
+            Kind::Printer => "Printer",
+            Kind::Tv => "TV / Cast",
+            Kind::Speaker => "Speaker",
+            Kind::Camera => "Camera",
+            Kind::Nas => "NAS",
+            Kind::Phone => "Phone / Tablet",
+            Kind::Computer => "Computer",
+            Kind::Server => "Server",
+            Kind::SmartHome => "Smart home",
+            Kind::Unknown => "Unknown",
+        }
+    }
+}
+
+const PHONE_VENDORS: &[&str] = &[
+    "apple",
+    "samsung",
+    "xiaomi",
+    "oneplus",
+    "oppo",
+    "vivo",
+    "huawei",
+    "honor",
+    "motorola",
+    "google",
+    "realme",
+    "fairphone",
+    "nothing",
+];
+const CAMERA_VENDORS: &[&str] = &[
+    "hikvision",
+    "dahua",
+    "axis",
+    "reolink",
+    "amcrest",
+    "hanwha",
+    "wyze",
+    "arlo",
+];
+const NAS_VENDORS: &[&str] = &["synology", "qnap", "western digital", "buffalo", "asustor"];
+const SMART_HOME_VENDORS: &[&str] = &[
+    "espressif",
+    "tuya",
+    "shelly",
+    "philips lighting",
+    "signify",
+    "ikea",
+    "sonoff",
+    "itead",
+    "nest",
+    "ecobee",
+    "tado",
+    "amazon",
+];
+const SPEAKER_VENDORS: &[&str] = &[
+    "sonos",
+    "bose",
+    "harman",
+    "denon",
+    "yamaha",
+    "bang & olufsen",
+];
+const ROUTER_VENDORS: &[&str] = &[
+    "avm",
+    "ubiquiti",
+    "netgear",
+    "tp-link",
+    "mikrotik",
+    "zyxel",
+    "draytek",
+    "routerboard",
+];
+
+/// What the scanning machine knows about its own network.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Known {
+    pub gateways: Vec<Ipv4Addr>,
+    /// This machine's own addresses.
+    pub own: Vec<Ipv4Addr>,
+}
+
+impl Known {
+    pub fn detect() -> Self {
+        let networks = interfaces::networks();
+        let mut gateways: Vec<_> = networks.iter().filter_map(|net| net.gateway).collect();
+        gateways.dedup();
+        Self {
+            gateways,
+            own: networks.iter().map(|net| net.address).collect(),
+        }
+    }
+}
+
+/// What `host` most likely is.
+pub fn classify(host: &Host, known: &Known) -> Kind {
+    if known.own.contains(&host.ip) {
+        return Kind::ThisComputer;
+    }
+    let gateway = known.gateways.contains(&host.ip);
+    let services: Vec<&str> = host
+        .mdns
+        .as_ref()
+        .map(|mdns| mdns.services.iter().map(String::as_str).collect())
+        .unwrap_or_default();
+    let announces = |kinds: &[&str]| kinds.iter().any(|kind| services.contains(kind));
+    let open = |ports: &[u16]| {
+        ports
+            .iter()
+            .any(|port| host.open_ports().any(|p| p == *port))
+    };
+    let vendor = host.vendor.as_deref().unwrap_or_default().to_lowercase();
+    let made_by = |makers: &[&str]| makers.iter().any(|maker| vendor.contains(maker));
+    let upnp_kind = host
+        .upnp
+        .as_ref()
+        .and_then(|upnp| upnp.device_type.as_deref())
+        .unwrap_or_default();
+    let model = host.model().unwrap_or_default().to_lowercase();
+
+    if gateway || upnp_kind == "InternetGatewayDevice" {
+        return Kind::Router;
+    }
+    if announces(&[
+        "_ipp._tcp",
+        "_ipps._tcp",
+        "_printer._tcp",
+        "_pdl-datastream._tcp",
+    ]) || open(&[9100, 631])
+        || upnp_kind == "Printer"
+    {
+        return Kind::Printer;
+    }
+    if announces(&["_googlecast._tcp", "_androidtvremote2._tcp"])
+        || open(&[8008, 8009])
+        || model.contains("tv")
+    {
+        return Kind::Tv;
+    }
+    if announces(&["_sonos._tcp", "_spotify-connect._tcp"])
+        || open(&[1400])
+        || made_by(SPEAKER_VENDORS)
+        || (announces(&["_raop._tcp"]) && !announces(&["_airplay._tcp"]))
+    {
+        return Kind::Speaker;
+    }
+    if announces(&["_airplay._tcp"]) && !announces(&["_companion-link._tcp"]) {
+        return Kind::Tv;
+    }
+    if made_by(NAS_VENDORS) || model.contains("nas") || (open(&[5000, 5001]) && open(&[445, 548])) {
+        return Kind::Nas;
+    }
+    if open(&[554]) || made_by(CAMERA_VENDORS) {
+        return Kind::Camera;
+    }
+    if announces(&[
+        "_hap._tcp",
+        "_homekit._tcp",
+        "_hue._tcp",
+        "_esphomelib._tcp",
+        "_home-assistant._tcp",
+    ]) || open(&[1883, 8883, 8123])
+        || made_by(SMART_HOME_VENDORS)
+    {
+        return Kind::SmartHome;
+    }
+    if announces(&[
+        "_rfb._tcp",
+        "_workstation._tcp",
+        "_device-info._tcp",
+        "_smb._tcp",
+    ]) || open(&[3389, 5900])
+        || host.netbios.is_some()
+    {
+        return Kind::Computer;
+    }
+    if open(&[8006]) || (open(&[22]) && open(&[80, 443, 3306, 5432])) {
+        return Kind::Server;
+    }
+    if announces(&["_companion-link._tcp"])
+        || (host.open.is_empty() && (made_by(PHONE_VENDORS) || host.mac.is_some_and(Mac::is_local)))
+    {
+        return Kind::Phone;
+    }
+    if made_by(ROUTER_VENDORS) && open(&[22, 53, 80, 443]) {
+        return Kind::Router;
+    }
+    if open(&[22]) {
+        return Kind::Computer;
+    }
+    Kind::Unknown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::{HostPatch, Mdns, Upnp};
+
+    fn host() -> Host {
+        Host::new(Ipv4Addr::new(192, 168, 1, 9))
+    }
+
+    fn gateway() -> Known {
+        Known {
+            gateways: vec![Ipv4Addr::new(192, 168, 1, 9)],
+            own: vec![],
+        }
+    }
+
+    fn with_ports(ports: &[u16]) -> Host {
+        let mut host = host();
+        host.apply(HostPatch::Ports {
+            open: ports.to_vec(),
+            filtered: vec![],
+        });
+        host
+    }
+
+    fn announcing(services: &[&str]) -> Host {
+        let mut host = host();
+        host.apply(HostPatch::Mdns(Mdns {
+            services: services.iter().map(|&service| service.to_owned()).collect(),
+            ..Mdns::default()
+        }));
+        host
+    }
+
+    #[test]
+    fn this_computer_knows_itself() {
+        let known = Known {
+            gateways: vec![],
+            own: vec![Ipv4Addr::new(192, 168, 1, 9)],
+        };
+        assert_eq!(classify(&with_ports(&[22]), &known), Kind::ThisComputer);
+        let _ = Known::detect();
+    }
+
+    #[test]
+    fn nas_boxes_with_camera_apps_stay_nas() {
+        let mut nas = with_ports(&[554, 5000, 445]);
+        nas.apply(HostPatch::Mac {
+            mac: Mac([0, 0x11, 0x32, 1, 2, 3]),
+            vendor: Some("Synology".to_owned()),
+        });
+        assert_eq!(classify(&nas, &Known::default()), Kind::Nas);
+    }
+
+    #[test]
+    fn the_gateway_is_the_router() {
+        assert_eq!(classify(&host(), &gateway()), Kind::Router);
+        let mut upnp = host();
+        upnp.apply(HostPatch::Upnp(Upnp {
+            device_type: Some("InternetGatewayDevice".to_owned()),
+            ..Upnp::default()
+        }));
+        assert_eq!(classify(&upnp, &Known::default()), Kind::Router);
+    }
+
+    #[test]
+    fn announcements_decide_first() {
+        assert_eq!(
+            classify(&announcing(&["_ipp._tcp"]), &Known::default()),
+            Kind::Printer
+        );
+        assert_eq!(
+            classify(&announcing(&["_googlecast._tcp"]), &Known::default()),
+            Kind::Tv
+        );
+        assert_eq!(
+            classify(&announcing(&["_raop._tcp"]), &Known::default()),
+            Kind::Speaker
+        );
+        assert_eq!(
+            classify(
+                &announcing(&["_airplay._tcp", "_raop._tcp"]),
+                &Known::default()
+            ),
+            Kind::Tv
+        );
+        assert_eq!(
+            classify(&announcing(&["_hap._tcp"]), &Known::default()),
+            Kind::SmartHome
+        );
+        assert_eq!(
+            classify(
+                &announcing(&["_companion-link._tcp", "_airplay._tcp"]),
+                &Known::default()
+            ),
+            Kind::Phone
+        );
+        assert_eq!(
+            classify(&announcing(&["_smb._tcp"]), &Known::default()),
+            Kind::Computer
+        );
+    }
+
+    #[test]
+    fn ports_decide_next() {
+        assert_eq!(
+            classify(&with_ports(&[9100]), &Known::default()),
+            Kind::Printer
+        );
+        assert_eq!(
+            classify(&with_ports(&[554, 80]), &Known::default()),
+            Kind::Camera
+        );
+        assert_eq!(
+            classify(&with_ports(&[5000, 445]), &Known::default()),
+            Kind::Nas
+        );
+        assert_eq!(
+            classify(&with_ports(&[3389]), &Known::default()),
+            Kind::Computer
+        );
+        assert_eq!(
+            classify(&with_ports(&[22, 443]), &Known::default()),
+            Kind::Server
+        );
+        assert_eq!(
+            classify(&with_ports(&[8123]), &Known::default()),
+            Kind::SmartHome
+        );
+        assert_eq!(
+            classify(&with_ports(&[22]), &Known::default()),
+            Kind::Computer
+        );
+        assert_eq!(
+            classify(&with_ports(&[80]), &Known::default()),
+            Kind::Unknown
+        );
+    }
+
+    #[test]
+    fn quiet_devices_with_private_addresses_are_phones() {
+        let mut phone = host();
+        phone.apply(HostPatch::Mac {
+            mac: Mac([0x5a, 1, 2, 3, 4, 5]),
+            vendor: None,
+        });
+        assert_eq!(classify(&phone, &Known::default()), Kind::Phone);
+        let mut apple = host();
+        apple.apply(HostPatch::Mac {
+            mac: Mac([0, 3, 0x93, 3, 4, 5]),
+            vendor: Some("Apple".to_owned()),
+        });
+        assert_eq!(classify(&apple, &Known::default()), Kind::Phone);
+        assert_eq!(Kind::Phone.label(), "Phone / Tablet");
+    }
+}

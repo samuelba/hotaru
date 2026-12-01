@@ -1,0 +1,21 @@
+//! Hotaru's scan engine: which hosts answer on a network, and what they are.
+
+pub mod device;
+pub mod discover;
+pub mod engine;
+pub mod export;
+pub mod history;
+pub mod host;
+pub mod interfaces;
+pub mod oui;
+pub mod ports;
+pub mod probe;
+pub mod resolve;
+pub mod services;
+pub mod targets;
+pub mod wol;
+
+pub use engine::{Options, ScanEvent, ScanSpec, Warning, scan};
+pub use host::{Host, HostPatch, Mac};
+pub use ports::{PortSet, Preset};
+pub use targets::{Target, Targets};

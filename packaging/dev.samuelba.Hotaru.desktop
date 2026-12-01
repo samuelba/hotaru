@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Hotaru
+GenericName=Network Scanner
+Comment=Find the devices on your network
+Exec=hotaru
+Icon=dev.samuelba.Hotaru
+Terminal=false
+Categories=Network;Utility;
+Keywords=ip;scanner;network;ping;port;lan;wake-on-lan;mac;vendor;mdns;
+StartupNotify=true
+StartupWMClass=dev.samuelba.Hotaru
+SingleMainWindow=true

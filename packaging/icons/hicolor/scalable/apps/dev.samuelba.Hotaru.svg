@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="12 14 104 104">
+  <defs>
+    <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7f5f0"/>
+      <stop offset="1" stop-color="#dcd6ca"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2e37"/>
+      <stop offset="1" stop-color="#16181d"/>
+    </linearGradient>
+    <linearGradient id="tail" gradientUnits="userSpaceOnUse" x1="26" y1="0" x2="92" y2="0">
+      <stop offset="0" stop-color="#e4572e" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#f08a4b"/>
+    </linearGradient>
+    <radialGradient id="ember">
+      <stop offset="0" stop-color="#ffe7a8"/>
+      <stop offset="0.35" stop-color="#ffc861"/>
+      <stop offset="1" stop-color="#e4572e"/>
+    </radialGradient>
+    <radialGradient id="light">
+      <stop offset="0" stop-color="#fffaf0"/>
+      <stop offset="0.45" stop-color="#ffe7a8"/>
+      <stop offset="1" stop-color="#ffc861"/>
+    </radialGradient>
+    <filter id="halo" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="2.6"/>
+    </filter>
+  </defs>
+  <!-- shadow, frame and the screen: the night network -->
+  <rect x="14" y="20" width="100" height="96" rx="13" fill="#000" opacity="0.18"/>
+  <rect x="14" y="16" width="100" height="96" rx="13" fill="url(#frame)"/>
+  <rect x="22" y="24" width="84" height="80" rx="6" fill="url(#screen)"/>
+  <!-- the firefly's flight -->
+  <path class="trail" d="M26 78 C38 98.5 64.5 101.5 83 85.5 C101.5 69.5 90 51 67 36.5" fill="none"
+    stroke="url(#tail)" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="3.4 4"/>
+  <!-- the hosts, still dark -->
+  <g fill="#3a3f4b">
+    <circle class="dot" cx="36" cy="46" r="2.8"/>
+    <circle class="dot" cx="50" cy="46" r="2.8"/>
+    <circle class="dot" cx="64" cy="46" r="2.8"/>
+    <circle class="dot" cx="78" cy="46" r="2.8"/>
+    <circle class="dot" cx="92" cy="46" r="2.8"/>
+    <circle class="dot" cx="36" cy="60" r="2.8"/>
+    <circle class="dot" cx="50" cy="60" r="2.8"/>
+    <circle class="dot" cx="64" cy="60" r="2.8"/>
+    <circle class="dot" cx="78" cy="60" r="2.8"/>
+    <circle class="dot" cx="92" cy="60" r="2.8"/>
+    <circle class="dot" cx="36" cy="74" r="2.8"/>
+    <circle class="dot" cx="50" cy="74" r="2.8"/>
+    <circle class="dot" cx="64" cy="74" r="2.8"/>
+    <circle class="dot" cx="78" cy="74" r="2.8"/>
+    <circle class="dot" cx="92" cy="74" r="2.8"/>
+    <circle class="dot" cx="36" cy="88" r="2.8"/>
+    <circle class="dot" cx="50" cy="88" r="2.8"/>
+    <circle class="dot" cx="64" cy="88" r="2.8"/>
+    <circle class="dot" cx="78" cy="88" r="2.8"/>
+    <circle class="dot" cx="92" cy="88" r="2.8"/>
+  </g>
+  <!-- the hosts that answered, in the order the firefly passes them -->
+  <g class="lit lit-1">
+    <circle cx="36" cy="88" r="8.6" fill="#e4572e" opacity="0.6" filter="url(#halo)"/>
+    <circle cx="36" cy="88" r="4.8" fill="url(#ember)"/>
+  </g>
+  <g class="lit lit-2">
+    <circle cx="78" cy="88" r="8.6" fill="#e4572e" opacity="0.6" filter="url(#halo)"/>
+    <circle cx="78" cy="88" r="4.8" fill="url(#ember)"/>
+  </g>
+  <g class="lit lit-3">
+    <circle cx="92" cy="60" r="8.6" fill="#e4572e" opacity="0.6" filter="url(#halo)"/>
+    <circle cx="92" cy="60" r="4.8" fill="url(#ember)"/>
+  </g>
+  <g class="lit lit-4">
+    <circle cx="78" cy="46" r="8.6" fill="#e4572e" opacity="0.6" filter="url(#halo)"/>
+    <circle cx="78" cy="46" r="4.8" fill="url(#ember)"/>
+  </g>
+  <!-- the firefly -->
+  <g class="fly">
+    <circle cx="67" cy="36.5" r="10" fill="#ffc861" opacity="0.6" filter="url(#halo)"/>
+    <circle cx="67" cy="36.5" r="5.6" fill="url(#light)"/>
+  </g>
+</svg>

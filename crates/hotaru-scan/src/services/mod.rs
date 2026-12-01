@@ -1,0 +1,152 @@
+//! What runs behind an open port: a web page, a certificate, an SSH server or a greeting.
+
+pub mod http;
+pub mod tls;
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::time::Duration;
+
+use tokio::io::AsyncReadExt as _;
+use tokio::net::TcpStream;
+
+use crate::host::{Http, Service};
+
+/// Ports that speak TLS from the first byte, with HTTP inside on the web ones.
+const TLS_PORTS: &[u16] = &[
+    443, 465, 636, 853, 993, 995, 5001, 5986, 8006, 8443, 8883, 9443,
+];
+const HTTPS_PORTS: &[u16] = &[443, 5001, 8006, 8443, 9443];
+/// Ports where the client speaks first, so waiting for a greeting only wastes time.
+const HTTP_PORTS: &[u16] = &[
+    80, 81, 3000, 5000, 7000, 8000, 8008, 8080, 8081, 8123, 8888, 9000, 9090, 32400,
+];
+/// How long a server gets to greet before the client tries HTTP.
+const GREETING: Duration = Duration::from_millis(600);
+
+/// Finds out what answers on `port`, within `timeout`.
+pub async fn detect(ip: Ipv4Addr, port: u16, timeout: Duration) -> Option<Service> {
+    tokio::time::timeout(timeout, detect_unbounded(ip, port))
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn detect_unbounded(ip: Ipv4Addr, port: u16) -> Option<Service> {
+    let connect = || TcpStream::connect(SocketAddr::from((ip, port)));
+    let host = ip.to_string();
+    if TLS_PORTS.contains(&port) {
+        let (mut session, certificate) = tls::handshake(connect().await.ok()?, ip).await?;
+        if HTTPS_PORTS.contains(&port)
+            && let Some(response) = http::get(&mut session, &host, "/").await
+        {
+            return Some(Service::Http(Http {
+                tls: certificate,
+                ..response.into_http()
+            }));
+        }
+        return certificate.map(Service::Tls);
+    }
+    let mut stream = connect().await.ok()?;
+    if !HTTP_PORTS.contains(&port)
+        && let Some(greeting) = greeting(&mut stream).await
+    {
+        return Some(classify_greeting(&greeting));
+    }
+    if let Some(response) = http::get(&mut stream, &host, "/").await {
+        return Some(Service::Http(response.into_http()));
+    }
+    None
+}
+
+async fn greeting(stream: &mut TcpStream) -> Option<String> {
+    let mut buffer = [0; 512];
+    let length = tokio::time::timeout(GREETING, stream.read(&mut buffer))
+        .await
+        .ok()?
+        .ok()?;
+    let line = String::from_utf8_lossy(&buffer[..length]);
+    let line = http::clip(line.lines().next().unwrap_or_default(), 120);
+    (!line.is_empty()).then_some(line)
+}
+
+fn classify_greeting(line: &str) -> Service {
+    if line.starts_with("SSH-") {
+        Service::Ssh {
+            version: line.to_owned(),
+        }
+    } else {
+        Service::Banner {
+            text: line.to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncWriteExt as _;
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    async fn serve_once(reply: &'static [u8], wait_for_request: bool) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            if wait_for_request {
+                let mut request = [0; 1024];
+                let _ = socket.read(&mut request).await;
+            }
+            let _ = socket.write_all(reply).await;
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn greetings_name_the_server() {
+        let port = serve_once(b"SSH-2.0-OpenSSH_9.6\r\n", false).await;
+        assert_eq!(
+            detect(Ipv4Addr::LOCALHOST, port, Duration::from_secs(3)).await,
+            Some(Service::Ssh {
+                version: "SSH-2.0-OpenSSH_9.6".to_owned()
+            })
+        );
+        let port = serve_once(b"220 nas FTP server ready\r\n", false).await;
+        assert_eq!(
+            detect(Ipv4Addr::LOCALHOST, port, Duration::from_secs(3)).await,
+            Some(Service::Banner {
+                text: "220 nas FTP server ready".to_owned()
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn quiet_servers_are_asked_for_a_web_page() {
+        let port = serve_once(
+            b"HTTP/1.1 200 OK\r\nServer: nginx\r\n\r\n<title>Pi-hole</title>",
+            true,
+        )
+        .await;
+        let Some(Service::Http(http)) =
+            detect(Ipv4Addr::LOCALHOST, port, Duration::from_secs(3)).await
+        else {
+            panic!("expected a web page");
+        };
+        assert_eq!(http.title.as_deref(), Some("Pi-hole"));
+        assert_eq!(http.server.as_deref(), Some("nginx"));
+    }
+
+    #[tokio::test]
+    async fn silence_is_no_service() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (_socket, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        assert_eq!(
+            detect(Ipv4Addr::LOCALHOST, port, Duration::from_millis(900)).await,
+            None
+        );
+    }
+}
