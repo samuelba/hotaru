@@ -55,12 +55,12 @@ fn network() -> Vec<Host> {
     let mut nas = host(10, 0.3, [0, 0x11, 0x32, 0x55, 0x2b, 0xcb], "Synology");
     ports(&mut nas, &[22, 80, 443, 445, 5000]);
     nas.apply(HostPatch::NetBios(NetBios {
-        name: "SAMNAS".to_owned(),
+        name: "HOMENAS".to_owned(),
         group: Some("WORKGROUP".to_owned()),
         mac: None,
     }));
     nas.apply(HostPatch::Mdns(Mdns {
-        name: Some("samnas".to_owned()),
+        name: Some("homenas".to_owned()),
         services: vec!["_smb._tcp".to_owned(), "_http._tcp".to_owned()],
         instance: None,
         model: Some("DS216+".to_owned()),
@@ -76,7 +76,7 @@ fn network() -> Vec<Host> {
         service: Service::Http(Http {
             status: 200,
             server: Some("nginx".to_owned()),
-            title: Some("SamNAS - Synology DiskStation".to_owned()),
+            title: Some("HomeNAS - Synology DiskStation".to_owned()),
             tls: Some(Tls {
                 subject: "synology".to_owned(),
                 issuer: "Synology Inc. CA".to_owned(),
@@ -166,12 +166,12 @@ fn demo(palette: Palette) -> App {
     app.inventory.set_label(
         ip(10),
         Some(Mac([0, 0x11, 0x32, 0x55, 0x2b, 0xcb])),
-        "SamNAS",
+        "HomeNAS",
         1_700_000_000,
     );
     app.selected = Some(ip(10));
-    app.label_draft = "SamNAS".to_owned();
-    app.label_original = "SamNAS".to_owned();
+    app.label_draft = "HomeNAS".to_owned();
+    app.label_original = "HomeNAS".to_owned();
     app
 }
 
@@ -253,6 +253,23 @@ fn every_card_draws() {
         app.card = Some(card);
         render(&app, name);
     }
+}
+
+#[test]
+fn saved_port_lists_draw() {
+    let mut app = demo(Palette::DARK);
+    app.selected = None;
+    app.settings.save_port_list("Printers", "515,631,9100");
+    app.settings.save_port_list("Cameras", "80,554,8000,8554");
+    render(&app, "ports-saved");
+    app.settings.ports = super::Ports::Custom;
+    app.settings.custom_ports = "22,80,8080-8090".to_owned();
+    render(&app, "ports-custom");
+    app.ports_name = "Dev servers".to_owned();
+    app.card = Some(Card::SavePorts);
+    render(&app, "save-ports");
+    app.card = Some(Card::Settings);
+    render(&app, "settings-ports");
 }
 
 #[test]

@@ -17,6 +17,7 @@ use crate::desktop::open;
 use crate::storage::settings::{Appearance, Column, Opener, Settings};
 
 pub const RANGE_NAME: &str = "range-name";
+pub const PORTS_NAME: &str = "ports-name";
 const WEBSITE: &str = "https://samuelba.dev/hotaru";
 const SOURCE: &str = "https://github.com/samuelba/hotaru";
 
@@ -40,6 +41,10 @@ pub enum Setting {
     OpenerCommand(usize, String),
     AddOpener,
     RemoveOpener(usize),
+    PortListName(usize, String),
+    PortListPorts(usize, String),
+    AddPortList,
+    RemovePortList(usize),
 }
 
 impl Setting {
@@ -87,6 +92,14 @@ impl Setting {
                     settings.openers.remove(index);
                 }
             }
+            Setting::PortListName(index, name) => settings.rename_port_list(index, name),
+            Setting::PortListPorts(index, ports) => {
+                if let Some(list) = settings.port_lists.get_mut(index) {
+                    list.ports = ports;
+                }
+            }
+            Setting::AddPortList => settings.add_port_list(),
+            Setting::RemovePortList(index) => settings.remove_port_list(index),
         }
     }
 }
@@ -97,6 +110,7 @@ pub fn view<'a>(app: &'a App, card: &'a Card) -> Element<'a, Message> {
         Card::Settings => (620.0, settings(app)),
         Card::About => (440.0, about(app)),
         Card::SaveRange => (460.0, save_range(app)),
+        Card::SavePorts => (460.0, save_ports(app)),
         Card::ConfirmLarge(count) => (460.0, confirm(app, *count)),
         Card::Notice => (480.0, notice(app)),
     };
@@ -170,7 +184,7 @@ fn settings(app: &App) -> Element<'_, Message> {
     column![
         title(app, "Settings"),
         scrollable(
-            column![columns(app), openers(app), general(app)]
+            column![columns(app), port_lists(app), openers(app), general(app)]
                 .spacing(space::XL)
                 .padding(iced::Padding {
                     right: space::XL,
@@ -208,6 +222,50 @@ fn columns(app: &App) -> Element<'_, Message> {
         );
     }
     column_rows.into()
+}
+
+fn port_lists(app: &App) -> Element<'_, Message> {
+    let palette = app.palette;
+    let mut lists = column![
+        heading(app, "Port lists"),
+        text("Your own lists in the port menu, like 22,80,8000-8100. A custom list is saved with the bookmark beside it.")
+            .size(12)
+            .style(style::muted(palette)),
+    ]
+    .spacing(space::S);
+    for (index, list) in app.settings.port_lists.iter().enumerate() {
+        let wrong = list.ports.parse::<hotaru_scan::PortSet>().is_err();
+        lists = lists.push(
+            row![
+                text_input("Name", &list.name)
+                    .on_input(move |name| Message::Setting(Setting::PortListName(index, name)))
+                    .size(13)
+                    .padding([5.0, space::S])
+                    .width(130)
+                    .style(style::input(palette, list.name.trim().is_empty())),
+                text_input("22,80,8000-8100", &list.ports)
+                    .on_input(move |ports| Message::Setting(Setting::PortListPorts(index, ports)))
+                    .size(13)
+                    .padding([5.0, space::S])
+                    .font(style::MONO)
+                    .style(style::input(palette, wrong)),
+                small_icon_button(
+                    Icon::Delete,
+                    "Remove",
+                    palette,
+                    Some(Message::Setting(Setting::RemovePortList(index)))
+                ),
+            ]
+            .spacing(space::S)
+            .align_y(Alignment::Center),
+        );
+    }
+    lists = lists.push(secondary_button(
+        "Add a port list",
+        palette,
+        Message::Setting(Setting::AddPortList),
+    ));
+    lists.into()
 }
 
 fn openers(app: &App) -> Element<'_, Message> {
@@ -394,6 +452,36 @@ fn save_range(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+fn save_ports(app: &App) -> Element<'_, Message> {
+    let palette = app.palette;
+    let named = !app.ports_name.trim().is_empty();
+    column![
+        title(app, "Save this port list"),
+        container(text(app.settings.port_key()).size(13).font(style::MONO))
+            .padding(space::S)
+            .width(Length::Fill)
+            .style(style::panel(palette)),
+        text_input("A name, like Printers or Cameras", &app.ports_name)
+            .id(PORTS_NAME)
+            .on_input(Message::PortsNameEdited)
+            .on_submit(Message::SavePorts)
+            .padding([7.0, space::M])
+            .style(style::input(palette, false)),
+        row![
+            spacer::horizontal(),
+            secondary_button("Cancel", palette, Message::CloseCard),
+            if named {
+                primary_button(Icon::Bookmark, "Save", palette, Message::SavePorts)
+            } else {
+                secondary_button("Save", palette, Message::PortsNameEdited(String::new()))
+            },
+        ]
+        .spacing(space::S),
+    ]
+    .spacing(space::L)
+    .into()
+}
+
 fn confirm(app: &App, count: u64) -> Element<'_, Message> {
     let palette = app.palette;
     column![
@@ -446,6 +534,7 @@ fn notice(app: &App) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::settings::Ports;
 
     #[test]
     fn columns_keep_their_order_when_shown_again() {
@@ -469,6 +558,27 @@ mod tests {
         Setting::RemoveOpener(5).apply(&mut settings);
         Setting::RemoveOpener(0).apply(&mut settings);
         assert!(settings.openers.is_empty());
+    }
+
+    #[test]
+    fn port_lists_are_edited_and_removed() {
+        let mut settings = Settings::default();
+        settings.save_port_list("Printers", "515,631");
+        Setting::PortListPorts(0, "515,631,9100".to_owned()).apply(&mut settings);
+        Setting::PortListName(0, "Print".to_owned()).apply(&mut settings);
+        assert_eq!(settings.port_set().unwrap().to_string(), "515,631,9100");
+        Setting::RemovePortList(0).apply(&mut settings);
+        assert!(settings.port_lists.is_empty());
+        assert_eq!(settings.custom_ports, "515,631,9100");
+        Setting::AddPortList.apply(&mut settings);
+        Setting::AddPortList.apply(&mut settings);
+        let names: Vec<&str> = settings
+            .port_lists
+            .iter()
+            .map(|list| list.name.as_str())
+            .collect();
+        assert_eq!(names, ["Port list", "Port list 2"]);
+        assert_eq!(settings.ports, Ports::Custom);
     }
 
     #[test]

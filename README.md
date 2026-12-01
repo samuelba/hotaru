@@ -50,7 +50,7 @@ the release key, then **Restart**. **About Hotaru** checks on request. Turn the 
 | **Who is there** | Pings and TCP knocks across addresses, ranges (`10.0.0.1-50`), subnets (`192.168.1.0/24`) and host names, many at once. A host that answers ARP but ignores both still shows up. |
 | **Names** | Reverse DNS, mDNS/Bonjour (“Living Room TV”), UPnP descriptions and NetBIOS names. |
 | **Vendors and types** | The maker from the hardware address (IEEE registry, bundled), and a guess at what the device is: router, printer, NAS, TV, speaker, camera, phone, computer, smart home. |
-| **Ports** | Presets from *Quick* to *1–1024*, or your own list such as `22,80,8000-8100`. Ports that do not answer at all are listed as filtered. |
+| **Ports** | Presets from *Quick* to *1–1024*, or your own list such as `22,80,8000-8100`, which you can name and keep in the port menu. Ports that do not answer at all are listed as filtered. |
 | **Services** | Web page titles and servers, TLS certificates (who issued them, when they expire), SSH versions and other greetings. |
 | **What changed** | Each finished scan is kept. The next scan of the same targets marks devices that are **New**, **Gone**, **Moved** to another address, or whose **Ports** changed. |
 

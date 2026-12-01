@@ -125,56 +125,14 @@ impl App {
             tip(palette, target_help(palette)),
             tooltip::Position::Bottom,
         );
-        let ports = tooltip(
-            pick_list(
-                Ports::all(),
-                Some(self.settings.ports),
-                Message::PortsPicked,
-            )
-            .text_size(14)
-            .width(230)
-            .padding([7.0, space::M])
-            .on_open(Message::PortsMenu(true))
-            .on_close(Message::PortsMenu(false)),
-            // The hint would cover the open menu. Only its content changes, so the list keeps
-            // its state.
-            if self.ports_menu {
-                spacer().width(0).height(0).into()
-            } else {
-                tip(palette, self.port_help())
-            },
-            tooltip::Position::Bottom,
-        );
-        let mut controls = row![
+        let controls = row![
             svg(style::logo()).width(30).height(30),
             text("Hotaru").size(18),
             spacer().width(space::S),
             targets,
             help,
             count,
-            ports,
-        ]
-        .spacing(space::S)
-        .align_y(Alignment::Center);
-        if self.settings.ports == Ports::Custom {
-            let wrong = self.settings.port_set().is_err();
-            controls = controls.push(
-                text_input("22,80,8000-8100", &self.settings.custom_ports)
-                    .on_input(Message::CustomPortsEdited)
-                    .on_submit(Message::Scan)
-                    .width(170)
-                    .padding([7.0, space::M])
-                    .font(style::MONO)
-                    .style(style::input(palette, wrong)),
-            );
-        }
-        let scan = if self.results.running {
-            primary_button(Icon::Stop, "Stop", palette, Message::Stop)
-        } else {
-            primary_button(Icon::Scan, "Scan", palette, Message::Scan)
-        };
-        controls
-            .push(icon_button(
+            icon_button(
                 Icon::Star,
                 "Save these targets",
                 palette,
@@ -182,7 +140,17 @@ impl App {
                 self.parsed
                     .is_ok()
                     .then_some(Message::Show(Card::SaveRange)),
-            ))
+            ),
+            self.port_picker(),
+        ]
+        .spacing(space::S)
+        .align_y(Alignment::Center);
+        let scan = if self.results.running {
+            primary_button(Icon::Stop, "Stop", palette, Message::Stop)
+        } else {
+            primary_button(Icon::Scan, "Scan", palette, Message::Scan)
+        };
+        controls
             .push(scan)
             .push(icon_button(
                 Icon::Tune,
@@ -206,6 +174,53 @@ impl App {
                 Some(Message::Show(Card::About)),
             ))
             .into()
+    }
+
+    /// The port menu, and the field for a custom list when that is picked.
+    fn port_picker(&self) -> Element<'_, Message> {
+        let palette = self.palette;
+        let choices = self.settings.port_choices();
+        let picked = choices
+            .iter()
+            .find(|choice| choice.ports == self.settings.ports)
+            .cloned();
+        let menu = tooltip(
+            pick_list(choices, picked, |choice| Message::PortsPicked(choice.ports))
+                .text_size(14)
+                .width(230)
+                .padding([7.0, space::M])
+                .on_open(Message::PortsMenu(true))
+                .on_close(Message::PortsMenu(false)),
+            // The hint would cover the open menu. Only its content changes, so the list keeps
+            // its state.
+            if self.ports_menu {
+                spacer().width(0).height(0).into()
+            } else {
+                tip(palette, self.port_help())
+            },
+            tooltip::Position::Bottom,
+        );
+        let mut picker = row![menu].spacing(space::S).align_y(Alignment::Center);
+        if self.settings.ports == Ports::Custom {
+            let wrong = self.settings.port_set().is_err();
+            picker = picker.push(
+                text_input("22,80,8000-8100", &self.settings.custom_ports)
+                    .on_input(Message::CustomPortsEdited)
+                    .on_submit(Message::Scan)
+                    .width(170)
+                    .padding([7.0, space::M])
+                    .font(style::MONO)
+                    .style(style::input(palette, wrong)),
+            );
+            picker = picker.push(icon_button(
+                Icon::Bookmark,
+                "Save this port list",
+                palette,
+                false,
+                (!wrong).then_some(Message::Show(Card::SavePorts)),
+            ));
+        }
+        picker.into()
     }
 
     /// How many hosts the targets name, and how they were understood.
@@ -238,8 +253,9 @@ impl App {
     /// What the picked ports are, port by port.
     fn port_help(&self) -> Vec<Element<'_, Message>> {
         let palette = self.palette;
-        let (title, description) = match self.settings.ports {
+        let (title, description) = match &self.settings.ports {
             Ports::Preset(preset) => (preset.label(), preset.description()),
+            Ports::Saved(name) => (name.as_str(), "Your saved list. Change it in Settings."),
             Ports::Custom => (
                 "Custom list",
                 "Your own ports in the field beside, like 22,80,8000-8100.",

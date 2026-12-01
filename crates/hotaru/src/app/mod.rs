@@ -66,6 +66,7 @@ pub enum Card {
     Settings,
     About,
     SaveRange,
+    SavePorts,
     ConfirmLarge(u64),
     Notice,
 }
@@ -77,6 +78,8 @@ pub enum Message {
     /// The port menu opened or closed.
     PortsMenu(bool),
     CustomPortsEdited(String),
+    PortsNameEdited(String),
+    SavePorts,
     Scan,
     ScanConfirmed,
     Stop,
@@ -162,6 +165,7 @@ pub struct App {
     scroll: (f32, f32),
     card: Option<Card>,
     range_name: String,
+    ports_name: String,
     toast: Option<Toast>,
     live_ping: Option<LivePing>,
     updates: updates::Updates,
@@ -213,6 +217,7 @@ impl App {
             scroll: (0.0, 1200.0),
             card,
             range_name: String::new(),
+            ports_name: String::new(),
             toast: None,
             live_ping: None,
             updates: updates::Updates::default(),
@@ -288,6 +293,8 @@ impl App {
                 self.settings.custom_ports = text;
                 self.settings.save();
             }
+            Message::PortsNameEdited(name) => self.ports_name = name,
+            Message::SavePorts => self.save_ports(),
             Message::Scan => return self.scan(false),
             Message::ScanConfirmed => {
                 self.card = None;
@@ -531,22 +538,36 @@ impl App {
     }
 
     fn show(&mut self, card: Card) -> Task<Message> {
-        let focus = card == Card::SaveRange;
-        if focus {
-            self.range_name = self
-                .ranges
-                .iter()
-                .find(|range| range.targets == self.targets.trim())
-                .map(|range| range.name.clone())
-                .unwrap_or_default();
-        }
+        let focus = match card {
+            Card::SaveRange => {
+                self.range_name = self
+                    .ranges
+                    .iter()
+                    .find(|range| range.targets == self.targets.trim())
+                    .map(|range| range.name.clone())
+                    .unwrap_or_default();
+                Some(cards::RANGE_NAME)
+            }
+            Card::SavePorts => {
+                let key = self.settings.port_key();
+                self.ports_name = self
+                    .settings
+                    .port_lists
+                    .iter()
+                    .find(|list| {
+                        list.ports
+                            .parse::<hotaru_scan::PortSet>()
+                            .is_ok_and(|set| set.to_string() == key)
+                    })
+                    .map(|list| list.name.clone())
+                    .unwrap_or_default();
+                Some(cards::PORTS_NAME)
+            }
+            _ => None,
+        };
         self.scan_options = false;
         self.card = Some(card);
-        if focus {
-            operation::focus(cards::RANGE_NAME)
-        } else {
-            Task::none()
-        }
+        focus.map_or_else(Task::none, operation::focus)
     }
 
     fn select(&mut self, ip: Option<Ipv4Addr>) {
@@ -613,6 +634,18 @@ impl App {
             },
         );
         self.persist_ranges();
+        self.card = None;
+        self.notify(format!("Saved “{name}”"), false);
+    }
+
+    fn save_ports(&mut self) {
+        let name = self.ports_name.trim().to_owned();
+        if name.is_empty() || self.settings.port_set().is_err() {
+            return;
+        }
+        let ports = self.settings.port_key();
+        self.settings.save_port_list(&name, &ports);
+        self.settings.save();
         self.card = None;
         self.notify(format!("Saved “{name}”"), false);
     }

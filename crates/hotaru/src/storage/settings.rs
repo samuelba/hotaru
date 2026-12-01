@@ -15,6 +15,8 @@ pub struct Settings {
     pub ports: Ports,
     /// The custom port list, kept while a preset is picked.
     pub custom_ports: String,
+    /// Port lists the user named, offered beside the presets.
+    pub port_lists: Vec<PortList>,
     /// What was scanned last, to offer again.
     pub last_targets: Option<String>,
     pub columns: Vec<Column>,
@@ -35,6 +37,7 @@ impl Default for Settings {
             scan: Options::default(),
             ports: Ports::Preset(Preset::Common),
             custom_ports: "22,80,443".to_owned(),
+            port_lists: Vec::new(),
             last_targets: None,
             columns: Column::DEFAULT.to_vec(),
             filter: Filter::Alive,
@@ -64,53 +67,151 @@ impl Settings {
         }
     }
 
-    /// The ports to try, or why the custom list is wrong.
+    /// The ports to try, or why the list is wrong.
     pub fn port_set(&self) -> Result<PortSet, String> {
         match &self.ports {
             Ports::Preset(preset) => Ok(preset.ports()),
-            Ports::Custom => self
-                .custom_ports
-                .parse()
-                .map_err(|error| format!("{error}")),
+            Ports::Saved(name) => self
+                .port_list(name)
+                .ok_or_else(|| format!("no saved port list named “{name}”"))
+                .and_then(|list| parse_ports(&list.ports)),
+            Ports::Custom => parse_ports(&self.custom_ports),
         }
     }
 
-    /// The ports as history keys them: a preset's key or the custom list.
+    /// The ports as history keys them: a preset's key or the list itself.
     pub fn port_key(&self) -> String {
         match &self.ports {
             Ports::Preset(preset) => preset.key().to_owned(),
-            Ports::Custom => self
-                .custom_ports
-                .parse::<PortSet>()
+            Ports::Saved(_) | Ports::Custom => self
+                .port_set()
                 .map_or_else(|_| self.custom_ports.clone(), |set| set.to_string()),
         }
     }
-}
 
-/// Which ports a scan tries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Ports {
-    Preset(Preset),
-    Custom,
-}
+    pub fn port_list(&self, name: &str) -> Option<&PortList> {
+        self.port_lists.iter().find(|list| list.name == name)
+    }
 
-impl Ports {
-    pub fn all() -> Vec<Ports> {
-        Preset::ALL
-            .into_iter()
-            .map(Ports::Preset)
+    /// What the port menu offers: the presets, the saved lists, then a custom list.
+    pub fn port_choices(&self) -> Vec<PortChoice> {
+        let presets = Preset::ALL.into_iter().map(Ports::Preset);
+        let saved = self
+            .port_lists
+            .iter()
+            .map(|list| Ports::Saved(list.name.clone()));
+        presets
+            .chain(saved)
             .chain([Ports::Custom])
+            .map(|ports| PortChoice {
+                label: self.port_label(&ports),
+                ports,
+            })
             .collect()
+    }
+
+    pub fn port_label(&self, ports: &Ports) -> String {
+        match ports {
+            Ports::Preset(preset @ (Preset::None | Preset::WellKnown)) => preset.to_string(),
+            Ports::Preset(preset) => format!("{preset} ({})", preset.ports().len()),
+            Ports::Saved(name) => match self.port_list(name).map(|list| parse_ports(&list.ports)) {
+                Some(Ok(set)) => format!("{name} ({})", set.len()),
+                _ => name.clone(),
+            },
+            Ports::Custom => "Custom list…".to_owned(),
+        }
+    }
+
+    /// Keeps `ports` as `name`, replacing a list with the same name or the same ports, and
+    /// picks it.
+    pub fn save_port_list(&mut self, name: &str, ports: &str) {
+        let set = parse_ports(ports).ok();
+        let same = |list: &PortList| {
+            list.name == name || (set.is_some() && parse_ports(&list.ports).ok() == set)
+        };
+        let list = PortList {
+            name: name.to_owned(),
+            ports: ports.to_owned(),
+        };
+        self.port_lists = self
+            .port_lists
+            .iter()
+            .filter(|kept| !same(kept))
+            .cloned()
+            .chain([list])
+            .collect();
+        self.ports = Ports::Saved(name.to_owned());
+    }
+
+    /// Adds a list to fill in, named so it does not clash with the others.
+    pub fn add_port_list(&mut self) {
+        let name = (1..=self.port_lists.len() + 1)
+            .map(|number| match number {
+                1 => "Port list".to_owned(),
+                _ => format!("Port list {number}"),
+            })
+            .find(|name| self.port_list(name).is_none())
+            .unwrap_or_default();
+        self.port_lists.push(PortList {
+            name,
+            ports: "22,80,443".to_owned(),
+        });
+    }
+
+    /// Renames a saved list, keeping it picked if it was.
+    pub fn rename_port_list(&mut self, index: usize, name: String) {
+        let Some(list) = self.port_lists.get_mut(index) else {
+            return;
+        };
+        if self.ports == Ports::Saved(list.name.clone()) {
+            self.ports = Ports::Saved(name.clone());
+        }
+        list.name = name;
+    }
+
+    /// Removes a saved list. If it was picked, its ports stay on as the custom list.
+    pub fn remove_port_list(&mut self, index: usize) {
+        if index >= self.port_lists.len() {
+            return;
+        }
+        let list = self.port_lists.remove(index);
+        if self.ports == Ports::Saved(list.name.clone()) && self.port_list(&list.name).is_none() {
+            self.ports = Ports::Custom;
+            self.custom_ports = list.ports;
+        }
     }
 }
 
-impl std::fmt::Display for Ports {
+fn parse_ports(text: &str) -> Result<PortSet, String> {
+    text.parse().map_err(|error| format!("{error}"))
+}
+
+/// Which ports a scan tries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ports {
+    Preset(Preset),
+    /// A saved list, by its name.
+    Saved(String),
+    Custom,
+}
+
+/// A port list the user named, such as `Printers` for `515,631,9100`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortList {
+    pub name: String,
+    pub ports: String,
+}
+
+/// An entry of the port menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortChoice {
+    pub ports: Ports,
+    pub label: String,
+}
+
+impl std::fmt::Display for PortChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Ports::Preset(preset @ (Preset::None | Preset::WellKnown)) => write!(f, "{preset}"),
-            Ports::Preset(preset) => write!(f, "{preset} ({})", preset.ports().len()),
-            Ports::Custom => f.write_str("Custom list…"),
-        }
+        f.write_str(&self.label)
     }
 }
 
@@ -269,8 +370,57 @@ mod tests {
         assert_eq!(settings.port_key(), "22,80");
         settings.custom_ports = "nope".to_owned();
         assert!(settings.port_set().is_err());
-        assert_eq!(Ports::Preset(Preset::Quick).to_string(), "Quick check (6)");
-        assert_eq!(Ports::Preset(Preset::None).to_string(), "No port scan");
-        assert_eq!(Ports::Preset(Preset::WellKnown).to_string(), "Ports 1–1024");
+        let label = |ports| settings.port_label(&ports);
+        assert_eq!(label(Ports::Preset(Preset::Quick)), "Quick check (6)");
+        assert_eq!(label(Ports::Preset(Preset::None)), "No port scan");
+        assert_eq!(label(Ports::Preset(Preset::WellKnown)), "Ports 1–1024");
+    }
+
+    #[test]
+    fn saved_port_lists_are_offered_and_picked() {
+        let mut settings = Settings::default();
+        settings.save_port_list("Printers", "9100, 631,515");
+        assert_eq!(settings.ports, Ports::Saved("Printers".to_owned()));
+        assert_eq!(settings.port_set().unwrap().to_string(), "515,631,9100");
+        assert_eq!(settings.port_key(), "515,631,9100");
+        let labels: Vec<String> = settings
+            .port_choices()
+            .into_iter()
+            .map(|choice| choice.label)
+            .collect();
+        assert_eq!(labels[labels.len() - 2..], ["Printers (3)", "Custom list…"]);
+    }
+
+    #[test]
+    fn saving_the_same_name_or_ports_replaces_the_list() {
+        let mut settings = Settings::default();
+        settings.save_port_list("Printers", "515,631,9100");
+        settings.save_port_list("Web", "80,443");
+        settings.save_port_list("Print", "9100,631,515");
+        settings.save_port_list("Web", "80,443,8080");
+        let names: Vec<&str> = settings
+            .port_lists
+            .iter()
+            .map(|list| list.name.as_str())
+            .collect();
+        assert_eq!(names, ["Print", "Web"]);
+        assert_eq!(settings.port_list("Web").unwrap().ports, "80,443,8080");
+    }
+
+    #[test]
+    fn renaming_or_removing_a_picked_list_keeps_its_ports() {
+        let mut settings = Settings::default();
+        settings.save_port_list("Printers", "515,631,9100");
+        settings.rename_port_list(0, "Print".to_owned());
+        assert_eq!(settings.ports, Ports::Saved("Print".to_owned()));
+        assert!(settings.port_set().is_ok());
+        settings.rename_port_list(4, "Nothing".to_owned());
+        settings.remove_port_list(4);
+        settings.remove_port_list(0);
+        assert!(settings.port_lists.is_empty());
+        assert_eq!(settings.ports, Ports::Custom);
+        assert_eq!(settings.custom_ports, "515,631,9100");
+        settings.ports = Ports::Saved("Gone".to_owned());
+        assert!(settings.port_set().is_err());
     }
 }
