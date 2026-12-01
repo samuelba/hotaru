@@ -32,9 +32,9 @@ pub async fn discover(window: Duration, found: mpsc::Sender<(Ipv4Addr, Upnp)>) {
             return;
         }
     };
-    for target in ["ssdp:all", "upnp:rootdevice"] {
-        let _ = socket.send_to(search(target).as_bytes(), MULTICAST).await;
-    }
+    // Multicast over UDP gets lost: the search goes out a few times while listening.
+    let mut resend = tokio::time::interval(window / 3);
+    let mut searches = 0;
     let mut seen = HashSet::new();
     let mut lookups = tokio::task::JoinSet::new();
     let deadline = tokio::time::sleep(window);
@@ -43,8 +43,15 @@ pub async fn discover(window: Duration, found: mpsc::Sender<(Ipv4Addr, Upnp)>) {
     loop {
         tokio::select! {
             () = &mut deadline => break,
+            _ = resend.tick(), if searches < 3 => {
+                searches += 1;
+                for target in ["ssdp:all", "upnp:rootdevice"] {
+                    let _ = socket.send_to(search(target).as_bytes(), MULTICAST).await;
+                }
+            }
             received = socket.recv_from(&mut buffer) => {
-                let Ok((length, SocketAddr::V4(from))) = received else { continue };
+                let Ok((length, from)) = received else { break };
+                let SocketAddr::V4(from) = from else { continue };
                 let ip = *from.ip();
                 let Some(response) = http::parse(&buffer[..length]) else { continue };
                 if !seen.insert(ip) {

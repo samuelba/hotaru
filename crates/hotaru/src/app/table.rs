@@ -55,8 +55,13 @@ fn visible(offset: f32, height: f32, count: usize) -> (usize, usize) {
     let first = (offset.max(0.0) / ROW).floor() as usize;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let shown = (height.max(ROW) / ROW).ceil() as usize;
-    let start = first.saturating_sub(OVERSCAN).min(count);
-    let end = (first + shown + OVERSCAN).min(count);
+    // An offset left over from a longer list still shows the last rows.
+    let first = first.min(count.saturating_sub(shown));
+    let start = first.saturating_sub(OVERSCAN);
+    let end = first
+        .saturating_add(shown)
+        .saturating_add(OVERSCAN)
+        .min(count);
     (start, end)
 }
 
@@ -397,7 +402,9 @@ mod tests {
         assert_eq!(visible(0.0, 340.0, 1000), (0, 16));
         assert_eq!(visible(3400.0, 340.0, 1000), (94, 116));
         assert_eq!(visible(0.0, 340.0, 3), (0, 3));
-        assert_eq!(visible(99_999.0, 340.0, 10), (10, 10));
+        assert_eq!(visible(99_999.0, 340.0, 10), (0, 10));
+        assert_eq!(visible(99_999.0, 340.0, 100), (84, 100));
+        assert_eq!(visible(f32::MAX, 340.0, 100), (84, 100));
         assert!((gap(3) - 102.0).abs() < f32::EPSILON);
     }
 

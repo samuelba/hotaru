@@ -6,7 +6,9 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use crate::host::Http;
 
 /// Bodies are cut here: titles and UPnP descriptions sit near the top.
-const MAX_RESPONSE: u64 = 64 * 1024;
+const MAX_RESPONSE: usize = 64 * 1024;
+/// How long a quiet server gets before the response counts as ended.
+const IDLE: std::time::Duration = std::time::Duration::from_millis(1500);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
@@ -45,10 +47,28 @@ pub async fn get<S: AsyncRead + AsyncWrite + Unpin>(
     );
     stream.write_all(request.as_bytes()).await.ok()?;
     let mut raw = Vec::new();
-    // A device that keeps the connection open still sent what matters; the caller's timeout
-    // ends the wait.
-    let _ = stream.take(MAX_RESPONSE).read_to_end(&mut raw).await;
+    let mut chunk = [0; 4096];
+    // Devices that keep the connection open despite `Connection: close` still sent what
+    // matters: reading stops at the announced length, or when nothing more arrives for a while.
+    while raw.len() < MAX_RESPONSE && !complete(&raw) {
+        match tokio::time::timeout(IDLE, stream.read(&mut chunk)).await {
+            Ok(Ok(length)) if length > 0 => raw.extend_from_slice(&chunk[..length]),
+            _ => break,
+        }
+    }
     parse(&raw)
+}
+
+/// Whether `raw` holds the whole response its `Content-Length` announces.
+fn complete(raw: &[u8]) -> bool {
+    let Some(end) = raw.windows(4).position(|window| window == b"\r\n\r\n") else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
+    head.lines()
+        .find_map(|line| line.strip_prefix("content-length:"))
+        .and_then(|length| length.trim().parse::<usize>().ok())
+        .is_some_and(|length| raw.len() >= end + 4 + length)
 }
 
 pub fn parse(raw: &[u8]) -> Option<Response> {
@@ -135,6 +155,35 @@ mod tests {
         let http = response.into_http();
         assert_eq!(http.server.as_deref(), Some("lighttpd/1.4"));
         assert_eq!(http.title.as_deref(), Some("FRITZ!Box & more"));
+    }
+
+    #[test]
+    fn responses_end_at_their_announced_length() {
+        assert!(!complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc"
+        ));
+        assert!(complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde"
+        ));
+        assert!(!complete(b"HTTP/1.1 200 OK\r\n\r\nabcde"));
+    }
+
+    #[tokio::test]
+    async fn servers_that_keep_the_connection_open_still_answer() {
+        let (mut client, mut server) = tokio::io::duplex(4096);
+        tokio::spawn(async move {
+            let mut request = [0; 1024];
+            let _ = server.read(&mut request).await;
+            server
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n<title>x</title>")
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        });
+        let started = std::time::Instant::now();
+        let response = get(&mut client, "h", "/").await.unwrap();
+        assert!(started.elapsed() < IDLE);
+        assert_eq!(response.status, 200);
     }
 
     #[test]

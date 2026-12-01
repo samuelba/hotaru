@@ -273,7 +273,8 @@ async fn probe_host(context: Arc<Context>, ip: Ipv4Addr) -> Host {
             None => None,
         }
     };
-    let knock = async { options.method.uses_tcp() && probe::knock(ip, timeout).await };
+    let knock =
+        async { options.method.uses_tcp() && probe::knock(ip, timeout, &context.sockets).await };
     let (ping, knocked) = tokio::join!(ping, knock);
     let mut host = Host::new(ip);
     if let Some(ping) = ping {

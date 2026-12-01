@@ -52,7 +52,7 @@ impl FromStr for Mac {
             .chars()
             .filter(|c| !matches!(c, ':' | '-' | '.'))
             .collect();
-        if digits.len() != 12 {
+        if !digits.is_ascii() || digits.len() != 12 {
             return Err(error());
         }
         let mut bytes = [0; 6];
@@ -387,6 +387,7 @@ mod tests {
         assert!(!"00:11:22:33:44:55".parse::<Mac>().unwrap().is_local());
         assert!("00:11:22".parse::<Mac>().is_err());
         assert!("zz:11:22:33:44:55".parse::<Mac>().is_err());
+        assert!("aéaaaaaaaaa".parse::<Mac>().is_err());
         let json = serde_json::to_string(&mac).unwrap();
         assert_eq!(json, "\"aa:bb:cc:00:11:22\"");
         assert_eq!(serde_json::from_str::<Mac>(&json).unwrap(), mac);

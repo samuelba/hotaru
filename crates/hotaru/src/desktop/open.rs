@@ -95,14 +95,26 @@ fn xdg_open(label: impl Into<String>, kind: Kind, url: String) -> Action {
 /// filled in per argument.
 pub fn custom(name: &str, template: &str, host: &Host) -> Option<Action> {
     let words = split(template)?;
+    // The program is the user's own; values from the network only ever fill arguments.
+    if words.first()?.contains('{') {
+        return None;
+    }
     let port = host
         .open_ports()
         .next()
         .map(|port| port.to_string())
         .unwrap_or_default();
+    // A device may call itself `-oProxyCommand=…`; a leading dash must not turn its name into
+    // an option of the user's command.
+    let ip = host.ip.to_string();
+    let host_name = host
+        .name()
+        .map(|name| name.trim_start_matches(['-', ' ']))
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&ip);
     let fill = |word: &str| {
-        word.replace("{ip}", &host.ip.to_string())
-            .replace("{hostname}", host.name().unwrap_or(&host.ip.to_string()))
+        word.replace("{ip}", &ip)
+            .replace("{hostname}", host_name)
             .replace(
                 "{mac}",
                 &host.mac.map(|mac| mac.to_string()).unwrap_or_default(),
@@ -262,6 +274,12 @@ mod tests {
         assert_eq!(action.program, "ping");
         assert_eq!(action.args, ["-c", "3", "evil; rm -rf ~", "192.168.1.7"]);
         assert_eq!(custom("Empty", "  ", &host), None);
+        assert_eq!(custom("Program", "{hostname} --help", &host), None);
+        host.apply(HostPatch::Hostname(
+            "-oProxyCommand=touch /tmp/x".to_owned(),
+        ));
+        let ssh = custom("SSH", "ssh {hostname}", &host).unwrap();
+        assert_eq!(ssh.args, ["oProxyCommand=touch /tmp/x"]);
         assert_eq!(custom("Open quote", "ssh 'x", &host), None);
     }
 

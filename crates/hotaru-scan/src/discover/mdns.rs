@@ -10,6 +10,8 @@ use tokio::sync::mpsc;
 use crate::host::Mdns;
 
 const META_QUERY: &str = "_services._dns-sd._udp.local.";
+/// Service types browsed at most, however many the network announces.
+const MAX_TYPES: usize = 64;
 
 /// Asked for straight away, before the meta query names every type on the network.
 const COMMON: &[&str] = &[
@@ -45,7 +47,7 @@ const FRIENDLY: &[&str] = &[
 /// Listens for `window`, sending what each IPv4 host announces.
 pub async fn browse(window: Duration, found: mpsc::Sender<(Ipv4Addr, Mdns)>) {
     let daemon = match ServiceDaemon::new() {
-        Ok(daemon) => daemon,
+        Ok(daemon) => Daemon(daemon),
         Err(error) => {
             tracing::info!(%error, "mDNS is not available");
             return;
@@ -54,7 +56,7 @@ pub async fn browse(window: Duration, found: mpsc::Sender<(Ipv4Addr, Mdns)>) {
     let (events, mut merged) = mpsc::channel(256);
     let mut browsed = HashSet::new();
     let browse_type = |kind: &str, browsed: &mut HashSet<String>| {
-        if !browsed.insert(kind.to_owned()) {
+        if browsed.len() >= MAX_TYPES || !browsed.insert(kind.to_owned()) {
             return;
         }
         if let Ok(receiver) = daemon.browse(kind) {
@@ -95,7 +97,23 @@ pub async fn browse(window: Duration, found: mpsc::Sender<(Ipv4Addr, Mdns)>) {
             },
         }
     }
-    let _ = daemon.shutdown();
+}
+
+/// Shuts the daemon's thread down however browsing ends, also when a scan is stopped early.
+struct Daemon(ServiceDaemon);
+
+impl std::ops::Deref for Daemon {
+    type Target = ServiceDaemon;
+
+    fn deref(&self) -> &ServiceDaemon {
+        &self.0
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown();
+    }
 }
 
 /// What one resolved service says about its host.

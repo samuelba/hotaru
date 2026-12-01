@@ -4,8 +4,12 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
+/// Lookups run on blocking threads; this many at most, so a large scan cannot fill the pool.
+static LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
+
 /// The name `ip` goes by, or `None` when nobody knows it.
 pub async fn reverse(ip: Ipv4Addr, timeout: Duration) -> Option<String> {
+    let _permit = LOOKUPS.acquire().await.ok()?;
     let lookup = tokio::task::spawn_blocking(move || dns_lookup::lookup_addr(&IpAddr::V4(ip)));
     let name = tokio::time::timeout(timeout, lookup)
         .await

@@ -171,6 +171,7 @@ fn demo(palette: Palette) -> App {
     );
     app.selected = Some(ip(10));
     app.label_draft = "SamNAS".to_owned();
+    app.label_original = "SamNAS".to_owned();
     app
 }
 

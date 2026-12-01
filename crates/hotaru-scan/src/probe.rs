@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use surge_ping::{Client, Config, ICMP, PingIdentifier, PingSequence};
+use tokio::sync::Semaphore;
 
 use crate::host::{Mac, Ping};
 use crate::ports::{self, PortState};
@@ -133,13 +134,17 @@ fn stats(sent: u8, times: &[f32], ttl: Option<u8>) -> Ping {
 }
 
 /// Knocks on [`KNOCK_PORTS`] at once: a host that accepts or refuses any of them is there.
-pub async fn knock(ip: Ipv4Addr, timeout: Duration) -> bool {
-    knock_on(ip, &KNOCK_PORTS, timeout).await
+/// Each attempt holds a permit of `sockets`, the scan's budget of open sockets.
+pub async fn knock(ip: Ipv4Addr, timeout: Duration, sockets: &Semaphore) -> bool {
+    knock_on(ip, &KNOCK_PORTS, timeout, sockets).await
 }
 
-async fn knock_on(ip: Ipv4Addr, ports: &[u16], timeout: Duration) -> bool {
+async fn knock_on(ip: Ipv4Addr, ports: &[u16], timeout: Duration, sockets: &Semaphore) -> bool {
     let attempts = ports.iter().map(|&port| {
         Box::pin(async move {
+            let Ok(_permit) = sockets.acquire().await else {
+                return Err(());
+            };
             match ports::probe(ip, port, timeout).await {
                 PortState::Open | PortState::Closed => Ok(()),
                 PortState::Filtered | PortState::Unreachable => Err(()),
@@ -216,9 +221,9 @@ garbage line
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let timeout = Duration::from_secs(2);
-        assert!(knock_on(Ipv4Addr::LOCALHOST, &[port], timeout).await);
+        assert!(knock_on(Ipv4Addr::LOCALHOST, &[port], timeout, &Semaphore::new(4)).await);
         drop(listener);
-        assert!(knock_on(Ipv4Addr::LOCALHOST, &[port], timeout).await);
+        assert!(knock_on(Ipv4Addr::LOCALHOST, &[port], timeout, &Semaphore::new(4)).await);
     }
 
     #[tokio::test]

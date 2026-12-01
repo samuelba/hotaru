@@ -12,7 +12,7 @@ pub fn load() -> Vec<Snapshot> {
     };
     match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-            tracing::warn!(%error, "the scan history is unreadable; starting afresh");
+            store::keep_aside(&path, &bytes, &error.to_string());
             Vec::new()
         }),
         Err(_) => Vec::new(),

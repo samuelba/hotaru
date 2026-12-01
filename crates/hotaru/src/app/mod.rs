@@ -77,7 +77,8 @@ pub enum Message {
     Scan,
     ScanConfirmed,
     Stop,
-    Scanned(ScanEvent),
+    /// An event of the scan with this generation; events of earlier scans are dropped.
+    Scanned(u64, ScanEvent),
     Select(Ipv4Addr),
     Deselect,
     SortBy(SortKey),
@@ -144,6 +145,10 @@ pub struct App {
     running: Option<iced::task::Handle>,
     selected: Option<Ipv4Addr>,
     label_draft: String,
+    /// The label as stored when the host was selected, so only real edits are saved.
+    label_original: String,
+    /// Counts scans, so late events of a stopped scan are told apart.
+    generation: u64,
     search: String,
     sort: Sort,
     /// The table's scroll offset and height, for drawing only the rows in view.
@@ -192,6 +197,8 @@ impl App {
             running: None,
             selected: None,
             label_draft: String::new(),
+            label_original: String::new(),
+            generation: 0,
             search: String::new(),
             sort: Sort::default(),
             scroll: (0.0, 1200.0),
@@ -276,9 +283,13 @@ impl App {
                 return self.scan(true);
             }
             Message::Stop => self.stop(),
-            Message::Scanned(event) => {
+            Message::Scanned(generation, event) => {
+                if generation != self.generation {
+                    return Task::none();
+                }
                 let finished = matches!(event, ScanEvent::Finished { .. });
                 self.results.apply(event);
+                self.refresh_label();
                 if finished {
                     self.running = None;
                     self.finished();
@@ -318,13 +329,13 @@ impl App {
             Message::ShowPast(index) => {
                 if let Some(snapshot) = self.history.get(index).cloned() {
                     self.stop();
-                    self.results = Results::past(&snapshot);
                     self.select(None);
+                    self.results = Results::past(&snapshot);
                 }
             }
             Message::BackToLive => {
-                self.results = Results::default();
                 self.select(None);
+                self.results = Results::default();
             }
             Message::RangeNameEdited(name) => self.range_name = name,
             Message::SaveRange => self.save_range(),
@@ -459,13 +470,15 @@ impl App {
             return Task::none();
         }
         self.stop();
+        self.select(None);
         let text = targets.to_string();
         let previous = history::previous(&self.history, &text).cloned();
         self.results = Results::new(text, self.settings.port_key(), previous);
         self.settings.last_targets = Some(self.targets.trim().to_owned());
         self.settings.save();
         self.known = Known::detect();
-        self.select(None);
+        self.generation += 1;
+        let generation = self.generation;
         let spec = ScanSpec {
             targets,
             ports,
@@ -473,7 +486,7 @@ impl App {
         };
         let (task, handle) = Task::run(
             hotaru_scan::scan(spec, CancellationToken::new()),
-            Message::Scanned,
+            move |event| Message::Scanned(generation, event),
         )
         .abortable();
         self.running = Some(handle.abort_on_drop());
@@ -481,6 +494,7 @@ impl App {
     }
 
     fn stop(&mut self) {
+        self.generation += 1;
         if self.running.take().is_some() && self.results.running {
             let elapsed = self
                 .results
@@ -527,13 +541,8 @@ impl App {
             self.save_label();
         }
         self.selected = ip;
-        self.label_draft = ip
-            .and_then(|ip| {
-                let mac = self.results.hosts.get(&ip).and_then(|host| host.mac);
-                self.inventory.label(ip, mac)
-            })
-            .unwrap_or_default()
-            .to_owned();
+        self.label_draft = self.stored_label();
+        self.label_original.clone_from(&self.label_draft);
         if self
             .live_ping
             .as_ref()
@@ -543,15 +552,36 @@ impl App {
         }
     }
 
+    /// The label stored for the selected host, by its hardware address once that is known.
+    fn stored_label(&self) -> String {
+        self.selected
+            .and_then(|ip| {
+                let mac = self.results.hosts.get(&ip).and_then(|host| host.mac);
+                self.inventory.label(ip, mac)
+            })
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// Shows the stored label again when the host's hardware address arrived after it was
+    /// selected, unless the user is editing it.
+    fn refresh_label(&mut self) {
+        if self.selected.is_some() && self.label_draft == self.label_original {
+            self.label_draft = self.stored_label();
+            self.label_original.clone_from(&self.label_draft);
+        }
+    }
+
     fn save_label(&mut self) {
         let Some(ip) = self.selected else {
             return;
         };
         let mac = self.results.hosts.get(&ip).and_then(|host| host.mac);
         let draft = self.label_draft.trim();
-        if self.inventory.label(ip, mac).unwrap_or_default() == draft {
+        if draft == self.label_original.trim() {
             return;
         }
+        self.label_original = draft.to_owned();
         self.inventory
             .set_label(ip, mac, draft, jiff::Timestamp::now().as_second());
         self.inventory.save();

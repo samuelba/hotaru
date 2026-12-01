@@ -29,7 +29,7 @@ pub fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
 
 /// Copies an unreadable file's `bytes` to `<file>.bak`. Copying rather than moving the file
 /// leaves alone whatever another Hotaru saves to `path` meanwhile.
-fn keep_aside(path: &Path, bytes: &[u8], error: &str) {
+pub fn keep_aside(path: &Path, bytes: &[u8], error: &str) {
     let mut backup = path.as_os_str().to_owned();
     backup.push(".bak");
     let backup = PathBuf::from(backup);
