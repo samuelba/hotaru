@@ -3,6 +3,7 @@
 
 mod cards;
 mod detail;
+mod options;
 #[cfg(test)]
 mod preview;
 mod scan;
@@ -108,6 +109,7 @@ pub enum Message {
     ExportTo(Format, Result<Option<PathBuf>, String>),
     Show(Card),
     CloseCard,
+    ScanOptions(bool),
     Setting(Setting),
     Ipc(Request),
     SystemScheme(Scheme),
@@ -148,6 +150,7 @@ pub struct App {
     selected: Option<Ipv4Addr>,
     /// The port menu is open, so its hint stays hidden.
     ports_menu: bool,
+    scan_options: bool,
     label_draft: String,
     /// The label as stored when the host was selected, so only real edits are saved.
     label_original: String,
@@ -201,6 +204,7 @@ impl App {
             running: None,
             selected: None,
             ports_menu: false,
+            scan_options: false,
             label_draft: String::new(),
             label_original: String::new(),
             generation: 0,
@@ -409,6 +413,7 @@ impl App {
                 Err(error) => self.notify(error, true),
             },
             Message::Show(card) => return self.show(card),
+            Message::ScanOptions(open) => self.scan_options = open,
             Message::CloseCard => {
                 if self.card == Some(Card::Notice) {
                     self.settings.notice_read = true;
@@ -535,6 +540,7 @@ impl App {
                 .map(|range| range.name.clone())
                 .unwrap_or_default();
         }
+        self.scan_options = false;
         self.card = Some(card);
         if focus {
             operation::focus(cards::RANGE_NAME)
@@ -663,6 +669,10 @@ impl App {
     fn key(&mut self, key: &Key, modifiers: keyboard::Modifiers) -> Task<Message> {
         match key.as_ref() {
             Key::Named(Named::Escape) => {
+                if self.scan_options {
+                    self.scan_options = false;
+                    return Task::none();
+                }
                 if self.card.is_some() {
                     return self.update(Message::CloseCard);
                 }

@@ -28,6 +28,7 @@ icons! {
     Star => "star",
     Bookmark => "bookmark",
     Settings => "settings",
+    Tune => "sliders-horizontal",
     Light => "sun",
     Dark => "moon",
     Export => "download",

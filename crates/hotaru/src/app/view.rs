@@ -3,17 +3,17 @@
 
 use hotaru_scan::export::Format;
 use hotaru_ui::icon::Icon;
-use hotaru_ui::widget::{icon_button, primary_button, secondary_button};
+use hotaru_ui::widget::{CONTROL, icon_button, primary_button, secondary_button};
 use hotaru_ui::{radius, space};
 use iced::widget::space as spacer;
 use iced::widget::{
     button, center, column, container, mouse_area, opaque, pick_list, progress_bar, row, stack,
     svg, text, text_input, tooltip,
 };
-use iced::{Alignment, Background, Border, Element, Length};
+use iced::{Alignment, Background, Border, Element, Length, Padding};
 
 use super::updates::{Event, State};
-use super::{App, Card, Message, SEARCH, TARGETS, cards, detail, sidebar, style, table};
+use super::{App, Card, Message, SEARCH, TARGETS, cards, detail, options, sidebar, style, table};
 use crate::storage::settings::{Filter, Ports};
 
 impl App {
@@ -32,9 +32,13 @@ impl App {
             body = body.push(detail::view(self, host));
         }
         let base = container(
-            column![self.header(), body, self.status_bar()]
-                .spacing(space::M)
-                .padding(space::M),
+            column![
+                column![self.header(), options::summary(self)].spacing(space::S),
+                body,
+                self.status_bar()
+            ]
+            .spacing(space::M)
+            .padding(space::M),
         )
         .width(Length::Fill)
         .height(Length::Fill)
@@ -43,6 +47,18 @@ impl App {
         let mut layers = stack![base].width(Length::Fill).height(Length::Fill);
         if let Some(toast) = &self.toast {
             layers = layers.push(self.toast_view(toast));
+        }
+        if self.scan_options && self.card.is_none() {
+            let panel = container(opaque(options::popover(self)))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::End)
+                .padding(Padding {
+                    top: space::M + CONTROL + space::S,
+                    right: space::M,
+                    ..Padding::ZERO
+                });
+            layers = layers.push(mouse_area(panel).on_press(Message::ScanOptions(false)));
         }
         if let Some(card) = &self.card {
             let dialog = opaque(cards::view(self, card));
@@ -168,6 +184,13 @@ impl App {
                     .then_some(Message::Show(Card::SaveRange)),
             ))
             .push(scan)
+            .push(icon_button(
+                Icon::Tune,
+                "Scan options",
+                palette,
+                self.scan_options,
+                Some(Message::ScanOptions(!self.scan_options)),
+            ))
             .push(icon_button(
                 Icon::Settings,
                 "Settings",

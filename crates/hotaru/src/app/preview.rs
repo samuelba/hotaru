@@ -226,6 +226,20 @@ fn the_window_draws_in_both_schemes() {
 }
 
 #[test]
+fn the_scan_options_draw_in_both_schemes() {
+    for (palette, name) in [
+        (Palette::DARK, "options-dark"),
+        (Palette::LIGHT, "options-light"),
+    ] {
+        let mut app = demo(palette);
+        app.selected = None;
+        app.settings.scan.discovery = false;
+        app.scan_options = true;
+        render(&app, name);
+    }
+}
+
+#[test]
 fn every_card_draws() {
     let mut app = demo(Palette::DARK);
     app.selected = None;

@@ -1,6 +1,7 @@
 //! Dialogs over the window: settings, about, saving a range, confirming a large scan and the
 //! first-run note.
 
+use hotaru_scan::Options;
 use hotaru_scan::probe::Method;
 use hotaru_ui::icon::Icon;
 use hotaru_ui::space;
@@ -30,6 +31,7 @@ pub enum Setting {
     Names(bool),
     Discovery(bool),
     Services(bool),
+    ResetScan,
     Column(Column, bool),
     Appearance(Appearance),
     Updates(bool),
@@ -52,6 +54,7 @@ impl Setting {
             Setting::Names(on) => scan.resolve_names = on,
             Setting::Discovery(on) => scan.discovery = on,
             Setting::Services(on) => scan.services = on,
+            Setting::ResetScan => *scan = Options::default(),
             Setting::Column(column, shown) => {
                 let wanted = |candidate: &Column| {
                     if *candidate == column {
@@ -120,21 +123,24 @@ fn title<'a>(app: &App, title: &'a str) -> Element<'a, Message> {
     .into()
 }
 
-fn heading<'a>(app: &App, label: &'a str) -> Element<'a, Message> {
+pub(super) fn heading<'a>(app: &App, label: &'a str) -> Element<'a, Message> {
     text(label.to_uppercase())
         .size(11)
         .style(style::muted(app.palette))
         .into()
 }
 
-fn field<'a>(label: &'a str, control: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+pub(super) fn field<'a>(
+    label: &'a str,
+    control: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
     row![text(label).size(13).width(Length::Fill), control.into()]
         .spacing(space::M)
         .align_y(Alignment::Center)
         .into()
 }
 
-fn switch(label: &str, on: bool, change: fn(bool) -> Setting) -> Element<'_, Message> {
+pub(super) fn switch(label: &str, on: bool, change: fn(bool) -> Setting) -> Element<'_, Message> {
     toggler(on)
         .label(label)
         .text_size(13)
@@ -142,7 +148,11 @@ fn switch(label: &str, on: bool, change: fn(bool) -> Setting) -> Element<'_, Mes
         .into()
 }
 
-fn choice<'a, T>(options: &'a [T], selected: T, change: fn(T) -> Setting) -> Element<'a, Message>
+pub(super) fn choice<'a, T>(
+    options: &'a [T],
+    selected: T,
+    change: fn(T) -> Setting,
+) -> Element<'a, Message>
 where
     T: ToString + PartialEq + Clone + 'a,
 {
@@ -154,57 +164,13 @@ where
     .into()
 }
 
-const COUNTS: [u8; 4] = [1, 2, 3, 4];
-const PING_TIMEOUTS: [u32; 5] = [250, 500, 1000, 2000, 3000];
-const PORT_TIMEOUTS: [u32; 5] = [300, 500, 800, 1500, 3000];
-const CONCURRENCY: [usize; 5] = [32, 64, 128, 256, 512];
 const HISTORY: [usize; 4] = [20, 50, 100, 500];
 
 fn settings(app: &App) -> Element<'_, Message> {
-    let scan = &app.settings.scan;
-    let finding = column![
-        heading(app, "Finding hosts"),
-        field(
-            "How to look",
-            choice(&Method::ALL, scan.method, Setting::Method)
-        ),
-        field(
-            "Pings per host",
-            choice(&COUNTS, scan.ping_count, Setting::PingCount)
-        ),
-        field(
-            "Wait for a ping (ms)",
-            choice(&PING_TIMEOUTS, scan.ping_timeout_ms, Setting::PingTimeout)
-        ),
-        field(
-            "Wait for a port (ms)",
-            choice(&PORT_TIMEOUTS, scan.port_timeout_ms, Setting::PortTimeout)
-        ),
-        field(
-            "Hosts at once",
-            choice(&CONCURRENCY, scan.concurrency, Setting::Concurrency)
-        ),
-    ]
-    .spacing(space::S);
-    let learning = column![
-        heading(app, "Learning more"),
-        switch("Look up DNS names", scan.resolve_names, Setting::Names),
-        switch(
-            "Listen for names (mDNS, UPnP, NetBIOS)",
-            scan.discovery,
-            Setting::Discovery
-        ),
-        switch(
-            "Read what runs on open ports (web titles, certificates, SSH)",
-            scan.services,
-            Setting::Services
-        ),
-    ]
-    .spacing(space::S);
     column![
         title(app, "Settings"),
         scrollable(
-            column![finding, learning, columns(app), openers(app), general(app)]
+            column![columns(app), openers(app), general(app)]
                 .spacing(space::XL)
                 .padding(iced::Padding {
                     right: space::XL,
@@ -515,6 +481,9 @@ mod tests {
         assert_eq!(settings.scan.method, Method::Tcp);
         assert_eq!(settings.scan.ping_timeout_ms, 250);
         assert!(!settings.scan.discovery);
+        assert!(!settings.check_updates);
+        Setting::ResetScan.apply(&mut settings);
+        assert_eq!(settings.scan, Options::default());
         assert!(!settings.check_updates);
     }
 }
