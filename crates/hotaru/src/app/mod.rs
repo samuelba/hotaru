@@ -73,6 +73,8 @@ pub enum Card {
 pub enum Message {
     TargetsEdited(String),
     PortsPicked(Ports),
+    /// The port menu opened or closed.
+    PortsMenu(bool),
     CustomPortsEdited(String),
     Scan,
     ScanConfirmed,
@@ -144,6 +146,8 @@ pub struct App {
     results: Results,
     running: Option<iced::task::Handle>,
     selected: Option<Ipv4Addr>,
+    /// The port menu is open, so its hint stays hidden.
+    ports_menu: bool,
     label_draft: String,
     /// The label as stored when the host was selected, so only real edits are saved.
     label_original: String,
@@ -196,6 +200,7 @@ impl App {
             results: Results::default(),
             running: None,
             selected: None,
+            ports_menu: false,
             label_draft: String::new(),
             label_original: String::new(),
             generation: 0,
@@ -269,7 +274,9 @@ impl App {
                 self.parsed = parse(&text);
                 self.targets = text;
             }
+            Message::PortsMenu(open) => self.ports_menu = open,
             Message::PortsPicked(ports) => {
+                self.ports_menu = false;
                 self.settings.ports = ports;
                 self.settings.save();
             }

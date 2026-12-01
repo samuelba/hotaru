@@ -117,8 +117,16 @@ impl App {
             )
             .text_size(14)
             .width(230)
-            .padding([7.0, space::M]),
-            tip(palette, self.port_help()),
+            .padding([7.0, space::M])
+            .on_open(Message::PortsMenu(true))
+            .on_close(Message::PortsMenu(false)),
+            // The hint would cover the open menu. Only its content changes, so the list keeps
+            // its state.
+            if self.ports_menu {
+                spacer().width(0).height(0).into()
+            } else {
+                tip(palette, self.port_help())
+            },
             tooltip::Position::Bottom,
         );
         let mut controls = row![

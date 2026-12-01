@@ -248,6 +248,8 @@ fn hints_explain_the_targets_and_ports() {
     render_hovering(&app, "hint-ports", Some(("254 hosts", 150.0)));
     render_hovering(&app, "hint-count", Some(("254 hosts", 0.0)));
     render_hovering(&app, "hint-targets", Some(("254 hosts", -48.0)));
+    app.ports_menu = true;
+    render_hovering(&app, "hint-ports-open", Some(("254 hosts", 150.0)));
 }
 
 #[test]
