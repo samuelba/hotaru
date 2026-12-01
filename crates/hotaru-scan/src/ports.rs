@@ -64,13 +64,37 @@ impl Preset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Preset::None => "No ports",
-            Preset::Quick => "Quick",
-            Preset::Common => "Common",
-            Preset::Web => "Web",
+            Preset::None => "No port scan",
+            Preset::Quick => "Quick check",
+            Preset::Common => "Common services",
+            Preset::Web => "Web servers",
             Preset::Remote => "Remote access",
-            Preset::MediaIot => "Media & IoT",
-            Preset::WellKnown => "1–1024",
+            Preset::MediaIot => "Media & smart home",
+            Preset::WellKnown => "Ports 1–1024",
+        }
+    }
+
+    /// What the preset looks for, in a sentence.
+    pub fn description(self) -> &'static str {
+        match self {
+            Preset::None => "Only finds who is there, without trying any ports.",
+            Preset::Quick => "SSH, web pages, Windows file sharing and remote desktop.",
+            Preset::Common => {
+                "File sharing, remote access, web, mail, DNS, databases, printers, media \
+                 servers and smart home hubs."
+            }
+            Preset::Web => {
+                "HTTP and HTTPS, on the ports web interfaces of routers, NAS boxes and \
+                 development servers use."
+            }
+            Preset::Remote => {
+                "SSH, Telnet, remote desktop (RDP), VNC and Windows remote management."
+            }
+            Preset::MediaIot => {
+                "Chromecast, AirPlay, Sonos, cameras (RTSP), printers, MQTT, Home Assistant \
+                 and Plex."
+            }
+            Preset::WellKnown => "Every well-known port. Slow on large ranges.",
         }
     }
 

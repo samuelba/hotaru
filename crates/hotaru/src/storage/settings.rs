@@ -107,15 +107,9 @@ impl Ports {
 impl std::fmt::Display for Ports {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Ports::Preset(preset) => {
-                let count = preset.ports().len();
-                if count == 0 {
-                    write!(f, "{preset}")
-                } else {
-                    write!(f, "{preset} ({count})")
-                }
-            }
-            Ports::Custom => f.write_str("Custom…"),
+            Ports::Preset(preset @ (Preset::None | Preset::WellKnown)) => write!(f, "{preset}"),
+            Ports::Preset(preset) => write!(f, "{preset} ({})", preset.ports().len()),
+            Ports::Custom => f.write_str("Custom list…"),
         }
     }
 }
@@ -275,7 +269,8 @@ mod tests {
         assert_eq!(settings.port_key(), "22,80");
         settings.custom_ports = "nope".to_owned();
         assert!(settings.port_set().is_err());
-        assert_eq!(Ports::Preset(Preset::Quick).to_string(), "Quick (6)");
-        assert_eq!(Ports::Preset(Preset::None).to_string(), "No ports");
+        assert_eq!(Ports::Preset(Preset::Quick).to_string(), "Quick check (6)");
+        assert_eq!(Ports::Preset(Preset::None).to_string(), "No port scan");
+        assert_eq!(Ports::Preset(Preset::WellKnown).to_string(), "Ports 1–1024");
     }
 }

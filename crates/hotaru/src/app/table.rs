@@ -248,7 +248,7 @@ fn row_view<'a>(app: &'a App, host: &'a Host, index: usize) -> Element<'a, Messa
         });
     }
     let selected = app.selected == Some(host.ip);
-    button(cells)
+    button(container(cells).center_y(Length::Fill))
         .padding([0.0, space::S])
         .height(ROW)
         .width(Length::Fill)

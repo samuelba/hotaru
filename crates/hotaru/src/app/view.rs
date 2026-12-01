@@ -103,33 +103,32 @@ impl App {
             .size(15)
             .font(style::MONO)
             .style(style::input(palette, wrong));
-        let count: Element<'_, Message> = match &self.parsed {
-            Ok(targets) => text(hosts(targets.len()))
-                .size(12)
-                .style(style::muted(palette))
-                .into(),
-            Err(problem) => tooltip(
-                style::badge("Check the targets", palette.danger),
-                container(text(problem.as_str()).size(12))
-                    .padding(space::S)
-                    .style(style::card(palette)),
-                tooltip::Position::Bottom,
+        let count = self.target_count();
+        let help = tooltip(
+            style::icon(Icon::Info, 16.0, palette.muted),
+            tip(palette, target_help(palette)),
+            tooltip::Position::Bottom,
+        );
+        let ports = tooltip(
+            pick_list(
+                Ports::all(),
+                Some(self.settings.ports),
+                Message::PortsPicked,
             )
-            .into(),
-        };
+            .text_size(14)
+            .width(230)
+            .padding([7.0, space::M]),
+            tip(palette, self.port_help()),
+            tooltip::Position::Bottom,
+        );
         let mut controls = row![
             svg(style::logo()).width(30).height(30),
             text("Hotaru").size(18),
             spacer().width(space::S),
             targets,
+            help,
             count,
-            pick_list(
-                Ports::all(),
-                Some(self.settings.ports),
-                Message::PortsPicked
-            )
-            .text_size(14)
-            .padding([7.0, space::M]),
+            ports,
         ]
         .spacing(space::S)
         .align_y(Alignment::Center);
@@ -176,6 +175,67 @@ impl App {
                 Some(Message::Show(Card::About)),
             ))
             .into()
+    }
+
+    /// How many hosts the targets name, and how they were understood.
+    fn target_count(&self) -> Element<'_, Message> {
+        let palette = self.palette;
+        match &self.parsed {
+            Ok(targets) => tooltip(
+                text(hosts(targets.len()))
+                    .size(12)
+                    .style(style::muted(palette)),
+                tip(
+                    palette,
+                    vec![
+                        text("Scans").size(12).style(style::muted(palette)).into(),
+                        text(targets.to_string()).size(13).font(style::MONO).into(),
+                    ],
+                ),
+                tooltip::Position::Bottom,
+            )
+            .into(),
+            Err(problem) => tooltip(
+                style::badge("Check the targets", palette.danger),
+                tip(palette, vec![text(problem.as_str()).size(12).into()]),
+                tooltip::Position::Bottom,
+            )
+            .into(),
+        }
+    }
+
+    /// What the picked ports are, port by port.
+    fn port_help(&self) -> Vec<Element<'_, Message>> {
+        let palette = self.palette;
+        let (title, description) = match self.settings.ports {
+            Ports::Preset(preset) => (preset.label(), preset.description()),
+            Ports::Custom => (
+                "Custom list",
+                "Your own ports in the field beside, like 22,80,8000-8100.",
+            ),
+        };
+        let mut lines: Vec<Element<'_, Message>> = vec![
+            text(title).size(13).into(),
+            text(description)
+                .size(12)
+                .style(style::muted(palette))
+                .into(),
+        ];
+        if let Ok(set) = self.settings.port_set()
+            && !set.is_empty()
+            && set.len() <= 64
+        {
+            let listed = set
+                .iter()
+                .map(|port| match hotaru_scan::ports::service_name(port) {
+                    Some(name) => format!("{port} {name}"),
+                    None => port.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            lines.push(text(listed).size(12).into());
+        }
+        lines
     }
 
     fn filter_bar(&self) -> Element<'_, Message> {
@@ -403,6 +463,39 @@ impl App {
             "Ready · F5 scans, ↑↓ pick a host, Ctrl+F searches".to_owned()
         }
     }
+}
+
+/// A tooltip's card, as wide as a short paragraph.
+fn tip(palette: hotaru_ui::Palette, lines: Vec<Element<'_, Message>>) -> Element<'_, Message> {
+    container(column(lines).spacing(space::XS))
+        .padding(space::M)
+        .max_width(380)
+        .style(style::card(palette))
+        .into()
+}
+
+/// What the target line understands.
+fn target_help<'a>(palette: hotaru_ui::Palette) -> Vec<Element<'a, Message>> {
+    let example = |kind: &'a str, sample: &'a str| -> Element<'a, Message> {
+        row![
+            text(kind).size(12).style(style::muted(palette)).width(80),
+            text(sample).size(12).font(style::MONO),
+        ]
+        .spacing(space::S)
+        .into()
+    };
+    vec![
+        text("What to scan").size(13).into(),
+        example("Address", "192.168.1.20"),
+        example("Range", "192.168.1.1-192.168.1.100"),
+        example("Short range", "192.168.1.1-100"),
+        example("Subnet", "192.168.1.0/24"),
+        example("Name", "nas.local"),
+        text("Separate several with commas or spaces. Press ★ to keep targets in the sidebar.")
+            .size(12)
+            .style(style::muted(palette))
+            .into(),
+    ]
 }
 
 pub fn hosts(count: u64) -> String {
