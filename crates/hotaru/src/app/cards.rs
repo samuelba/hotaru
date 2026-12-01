@@ -374,6 +374,7 @@ fn about(app: &App) -> Element<'_, Message> {
         .align_y(Alignment::Center),
         text("A friendly network scanner. Like fireflies at night, the devices on your network light up as they answer.")
             .size(13),
+        text("Made by Samuel Bachmann").size(13),
         actions,
         row![
             secondary_button("Website", palette, Message::Open(link(WEBSITE))),

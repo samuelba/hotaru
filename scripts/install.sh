@@ -20,7 +20,7 @@ set -eu
 repo="https://github.com/samuelba/hotaru"
 app_id="dev.samuelba.Hotaru"
 # The release key's public half, the same as packaging/minisign.pub.
-public_key="RWT6jstI7eF6v6d04W1dzYrGofAMLA1wAwTc7CYw+9/SPM9m5yMWpneP"
+public_key="RWQgvsm2dfCbdDva0Hrggt4lg2RLgtAbiJ5JZ0oSxFuIvi13XMy77AQp"
 bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}"

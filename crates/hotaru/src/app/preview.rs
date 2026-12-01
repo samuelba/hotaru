@@ -179,6 +179,11 @@ fn demo(palette: Palette) -> App {
 static RENDERER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn render(app: &App, name: &str) {
+    render_hovering(app, name, None);
+}
+
+/// Renders with the pointer resting on the text `over`, moved by `shift` pixels to the side.
+fn render_hovering(app: &App, name: &str, over: Option<(&str, f32)>) {
     let _one_at_a_time = RENDERER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -188,6 +193,14 @@ fn render(app: &App, name: &str) {
         iced::Size::new(1280.0, 800.0),
         app.view(),
     );
+    if let Some((label, shift)) = over {
+        let bounds = simulator.find(label).expect("the label is shown").bounds();
+        let point = iced::Point::new(bounds.center_x() + shift, bounds.center_y());
+        simulator.point_at(point);
+        let _ = simulator.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+            position: point,
+        })]);
+    }
     let snapshot = simulator.snapshot(&theme).expect("the window draws");
     if let Ok(folder) = std::env::var("HOTARU_PREVIEW") {
         let folder = std::path::Path::new(&folder);
@@ -226,6 +239,17 @@ fn every_card_draws() {
         app.card = Some(card);
         render(&app, name);
     }
+}
+
+#[test]
+fn hints_explain_the_targets_and_ports() {
+    let mut app = demo(Palette::DARK);
+    app.selected = None;
+    render_hovering(&app, "hint-ports", Some(("254 hosts", 150.0)));
+    render_hovering(&app, "hint-count", Some(("254 hosts", 0.0)));
+    render_hovering(&app, "hint-targets", Some(("254 hosts", -48.0)));
+    app.ports_menu = true;
+    render_hovering(&app, "hint-ports-open", Some(("254 hosts", 150.0)));
 }
 
 #[test]
