@@ -233,15 +233,9 @@ impl App {
             && !set.is_empty()
             && set.len() <= 64
         {
-            let listed = set
-                .iter()
-                .map(|port| match hotaru_scan::ports::service_name(port) {
-                    Some(name) => format!("{port} {name}"),
-                    None => port.to_string(),
-                })
-                .collect::<Vec<_>>()
-                .join(" · ");
-            lines.push(text(listed).size(12).into());
+            let ports: Vec<u16> = set.iter().collect();
+            lines.push(spacer().height(space::XS).into());
+            lines.push(port_table(palette, &ports));
         }
         lines
     }
@@ -477,9 +471,41 @@ impl App {
 fn tip(palette: hotaru_ui::Palette, lines: Vec<Element<'_, Message>>) -> Element<'_, Message> {
     container(column(lines).spacing(space::XS))
         .padding(space::M)
-        .max_width(380)
+        .max_width(500)
         .style(style::card(palette))
         .into()
+}
+
+/// Ports in columns that read top to bottom: the number, then the service usually behind it.
+fn port_table<'a>(palette: hotaru_ui::Palette, ports: &[u16]) -> Element<'a, Message> {
+    const PORT: f32 = 44.0;
+    const NAME: f32 = 104.0;
+    let columns = match ports.len() {
+        0..=5 => 1,
+        6..=12 => 2,
+        _ => 3,
+    };
+    let per_column = ports.len().div_ceil(columns);
+    let table = ports.chunks(per_column.max(1)).map(|chunk| {
+        let entries = chunk.iter().map(|&port| {
+            row![
+                text(port.to_string())
+                    .size(12)
+                    .font(style::MONO)
+                    .width(PORT)
+                    .align_x(Alignment::End),
+                text(hotaru_scan::ports::service_name(port).unwrap_or(""))
+                    .size(12)
+                    .style(style::muted(palette))
+                    .width(NAME)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(space::S)
+            .into()
+        });
+        column(entries).spacing(2).into()
+    });
+    row(table).spacing(space::M).into()
 }
 
 /// What the target line understands.
