@@ -136,6 +136,9 @@ pub enum Message {
     LabelSaved,
     Open(open::Action),
     Copy(String),
+    /// Shows or hides how to allow pings.
+    TogglePingFix,
+    CopyPingFix,
     Wake(Mac),
     Woke(Result<(), String>),
     ToggleLivePing,
@@ -187,6 +190,7 @@ pub struct App {
     /// The port menu is open, so its hint stays hidden.
     ports_menu: bool,
     scan_options: bool,
+    ping_fix: bool,
     label_draft: String,
     /// The label as stored when the host was selected, so only real edits are saved.
     label_original: String,
@@ -242,6 +246,7 @@ impl App {
             selected: None,
             ports_menu: false,
             scan_options: false,
+            ping_fix: false,
             label_draft: String::new(),
             label_original: String::new(),
             generation: 0,
@@ -417,6 +422,11 @@ impl App {
             Message::Copy(text) => {
                 self.notify(format!("Copied {text}"), false);
                 return iced::clipboard::write(text);
+            }
+            Message::TogglePingFix => self.ping_fix = !self.ping_fix,
+            Message::CopyPingFix => {
+                self.notify("Copied the command".to_owned(), false);
+                return iced::clipboard::write(hotaru_scan::probe::ALLOW_PINGS.to_owned());
             }
             Message::Wake(mac) => {
                 let broadcast = self.broadcast_for(self.selected);

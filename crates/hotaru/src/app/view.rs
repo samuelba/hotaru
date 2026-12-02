@@ -370,14 +370,7 @@ impl App {
             ));
         }
         if self.results.icmp_unavailable {
-            banners = banners.push(banner(
-                Icon::Warning,
-                palette.warning,
-                "Your user may not send pings (net.ipv4.ping_group_range), so Hotaru knocks on \
-                 TCP ports instead. Devices that ignore both may be missed."
-                    .to_owned(),
-                vec![],
-            ));
+            banners = banners.push(self.ping_banner());
         }
         if !self.results.unresolved.is_empty() {
             banners = banners.push(banner(
@@ -388,6 +381,65 @@ impl App {
             ));
         }
         banners.into()
+    }
+
+    fn ping_banner(&self) -> Element<'_, Message> {
+        let palette = self.palette;
+        let line = row![
+            style::icon(Icon::Warning, 16.0, palette.warning),
+            text(
+                "Your user may not send pings (net.ipv4.ping_group_range), so Hotaru knocks on \
+                 TCP and UDP ports and asks the network's ARP table instead. Devices beyond \
+                 your network that ignore knocks may be missed."
+            )
+            .size(13)
+            .width(Length::Fill),
+            secondary_button(
+                if self.ping_fix {
+                    "Hide fix"
+                } else {
+                    "How to fix"
+                },
+                palette,
+                Message::TogglePingFix,
+            ),
+        ]
+        .spacing(space::S)
+        .align_y(Alignment::Center);
+        let mut content = column![line].spacing(space::S);
+        if self.ping_fix {
+            let command = row![
+                text(hotaru_scan::probe::ALLOW_PINGS)
+                    .size(12)
+                    .font(style::MONO)
+                    .width(Length::Fill),
+                icon_button(
+                    Icon::Copy,
+                    "Copy",
+                    palette,
+                    false,
+                    Some(Message::CopyPingFix)
+                ),
+            ]
+            .spacing(space::S)
+            .align_y(Alignment::Center);
+            content = content.push(
+                text("Run this in a terminal to allow pings for every user, then scan again:")
+                    .size(12)
+                    .style(style::muted(palette)),
+            );
+            content = content.push(
+                container(command)
+                    .padding([space::S, space::M])
+                    .width(Length::Fill)
+                    .style(style::code(palette)),
+            );
+        }
+        container(content)
+            .padding([space::S, space::M])
+            .width(Length::Fill)
+            .style(style::banner(palette, palette.warning))
+            .into()
     }
 
     fn update_actions(&self) -> Option<Vec<Element<'static, Message>>> {

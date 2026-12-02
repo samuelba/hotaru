@@ -1,11 +1,15 @@
-//! Finding out whether a host is there: ICMP echo ("ping") and TCP knocks.
+//! Finding out whether a host is there: ICMP echo ("ping") and TCP and UDP knocks.
 
-use std::net::IpAddr;
+use std::future::Future;
+use std::io::ErrorKind;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use surge_ping::{Client, Config, ICMP, PingIdentifier, PingSequence};
+use tokio::net::UdpSocket;
 use tokio::sync::Semaphore;
 
 use crate::host::Ping;
@@ -45,6 +49,9 @@ impl std::fmt::Display for Method {
         })
     }
 }
+
+/// Lets every user send unprivileged pings, now and after a restart.
+pub const ALLOW_PINGS: &str = "echo 'net.ipv4.ping_group_range = 0 2147483647' | sudo tee /etc/sysctl.d/60-ping-group.conf\nsudo sysctl --system";
 
 /// Sends pings over unprivileged ICMP and `ICMPv6` sockets, which Linux allows for the groups in
 /// `net.ipv4.ping_group_range`, so no root or capabilities are needed.
@@ -145,14 +152,26 @@ fn stats(sent: u8, times: &[f32], ttl: Option<u8>) -> Ping {
     }
 }
 
-/// Knocks on [`KNOCK_PORTS`] at once: a host that accepts or refuses any of them is there.
-/// Each attempt holds a permit of `sockets`, the scan's budget of open sockets.
+/// Knocks on [`KNOCK_PORTS`] over TCP and on [`UDP_KNOCK_PORT`] at once: a host that accepts or
+/// refuses any of them is there. Each attempt holds a permit of `sockets`, the scan's budget of
+/// open sockets.
 pub async fn knock(ip: IpAddr, timeout: Duration, sockets: &Semaphore) -> bool {
-    knock_on(ip, &KNOCK_PORTS, timeout, sockets).await
+    knock_on(ip, &KNOCK_PORTS, UDP_KNOCK_PORT, timeout, sockets).await
 }
 
-async fn knock_on(ip: IpAddr, ports: &[u16], timeout: Duration, sockets: &Semaphore) -> bool {
-    let attempts = ports.iter().map(|&port| {
+/// A UDP port that hardly anything listens on, so hosts answer with ICMP port unreachable.
+pub const UDP_KNOCK_PORT: u16 = 40125;
+
+type Attempt<'a> = Pin<Box<dyn Future<Output = Result<(), ()>> + Send + 'a>>;
+
+async fn knock_on(
+    ip: IpAddr,
+    ports: &[u16],
+    udp_port: u16,
+    timeout: Duration,
+    sockets: &Semaphore,
+) -> bool {
+    let tcp = ports.iter().map(|&port| -> Attempt<'_> {
         Box::pin(async move {
             let Ok(_permit) = sockets.acquire().await else {
                 return Err(());
@@ -163,16 +182,53 @@ async fn knock_on(ip: IpAddr, ports: &[u16], timeout: Duration, sockets: &Semaph
             }
         })
     });
-    futures::future::select_ok(attempts).await.is_ok()
+    let udp: Attempt<'_> = Box::pin(async move {
+        let Ok(_permit) = sockets.acquire().await else {
+            return Err(());
+        };
+        if udp_knock(ip, udp_port, timeout).await {
+            Ok(())
+        } else {
+            Err(())
+        }
+    });
+    futures::future::select_ok(tcp.chain(std::iter::once(udp)))
+        .await
+        .is_ok()
+}
+
+/// Sends an empty datagram to `port`. The host's ICMP port unreachable comes back to an
+/// unprivileged program as a refused connection on the connected socket.
+async fn udp_knock(ip: IpAddr, port: u16, timeout: Duration) -> bool {
+    let local: SocketAddr = match ip {
+        IpAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
+        IpAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
+    };
+    let exchange = async {
+        let socket = UdpSocket::bind(local).await?;
+        socket.connect(crate::scope::socket(ip, port)).await?;
+        socket.send(&[]).await?;
+        socket.recv(&mut [0; 1]).await
+    };
+    match tokio::time::timeout(timeout, exchange).await {
+        Ok(Ok(_)) => true,
+        Ok(Err(error)) => error.kind() == ErrorKind::ConnectionRefused,
+        Err(_) => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, Ipv6Addr};
-
     use tokio::net::TcpListener;
 
     use super::*;
+
+    /// A bound UDP port that never answers, so a knock learns nothing from it.
+    async fn silent_udp(ip: IpAddr) -> (UdpSocket, u16) {
+        let socket = UdpSocket::bind((ip, 0)).await.unwrap();
+        let port = socket.local_addr().unwrap().port();
+        (socket, port)
+    }
 
     #[test]
     fn stats_summarise_round_trips() {
@@ -192,9 +248,26 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let timeout = Duration::from_secs(2);
         let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
-        assert!(knock_on(ip, &[port], timeout, &Semaphore::new(4)).await);
+        let (_udp, silent) = silent_udp(ip).await;
+        assert!(knock_on(ip, &[port], silent, timeout, &Semaphore::new(4)).await);
         drop(listener);
-        assert!(knock_on(ip, &[port], timeout, &Semaphore::new(4)).await);
+        assert!(knock_on(ip, &[port], silent, timeout, &Semaphore::new(4)).await);
+    }
+
+    #[tokio::test]
+    async fn a_closed_udp_port_answers_a_knock() {
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let (udp, closed) = silent_udp(ip).await;
+        drop(udp);
+        assert!(knock_on(ip, &[], closed, Duration::from_secs(2), &Semaphore::new(4)).await);
+    }
+
+    #[tokio::test]
+    async fn a_silent_udp_port_does_not_answer_a_knock() {
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let (_udp, silent) = silent_udp(ip).await;
+        let timeout = Duration::from_millis(200);
+        assert!(!knock_on(ip, &[], silent, timeout, &Semaphore::new(4)).await);
     }
 
     #[tokio::test]
@@ -204,7 +277,12 @@ mod tests {
         };
         let port = listener.local_addr().unwrap().port();
         let ip = IpAddr::V6(Ipv6Addr::LOCALHOST);
-        assert!(knock_on(ip, &[port], Duration::from_secs(2), &Semaphore::new(4)).await);
+        let (_udp, silent) = silent_udp(ip).await;
+        let timeout = Duration::from_secs(2);
+        assert!(knock_on(ip, &[port], silent, timeout, &Semaphore::new(4)).await);
+        let (udp, closed) = silent_udp(ip).await;
+        drop(udp);
+        assert!(knock_on(ip, &[], closed, timeout, &Semaphore::new(4)).await);
     }
 
     #[tokio::test]

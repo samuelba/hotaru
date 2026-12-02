@@ -81,7 +81,7 @@ pub struct ScanSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
-    /// Pings need `net.ipv4.ping_group_range` to include the user's group; TCP knocks stand in.
+    /// Pings need `net.ipv4.ping_group_range` to include the user's group; knocks stand in.
     IcmpUnavailable,
     /// A host name that did not resolve.
     Unresolved(String),
