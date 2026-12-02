@@ -363,7 +363,10 @@ impl App {
                 Icon::History,
                 palette.warning,
                 past_note(&self.results, taken),
-                vec![secondary_button("Back", palette, Message::BackToLive)],
+                vec![
+                    primary_button(Icon::Scan, "Scan again", palette, Message::ScanAgain),
+                    secondary_button("Back", palette, Message::BackToLive),
+                ],
             ));
         }
         if self.results.icmp_unavailable {
