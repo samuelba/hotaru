@@ -1568,7 +1568,7 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
 name = "hotaru"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -1595,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "hotaru-scan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "csv",
  "dns-lookup",
@@ -1625,14 +1625,14 @@ dependencies = [
 
 [[package]]
 name = "hotaru-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "iced",
 ]
 
 [[package]]
 name = "hotaru-update"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "directories",
  "minisign-verify",
