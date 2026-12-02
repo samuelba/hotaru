@@ -430,12 +430,12 @@ fn ping_color(palette: Palette, host: &Host) -> Color {
     }
 }
 
-/// The first few open ports, and how many more there are.
-fn shown_ports(host: &Host) -> (Vec<u16>, usize) {
+/// The first few open ports, and the rest.
+fn shown_ports(host: &Host) -> (Vec<u16>, Vec<u16>) {
     const SHOWN: usize = 5;
     (
         host.open_ports().take(SHOWN).collect(),
-        host.open.len().saturating_sub(SHOWN),
+        host.open_ports().skip(SHOWN).collect(),
     )
 }
 
@@ -459,7 +459,7 @@ fn ports_cell<'a>(
             .wrapping(text::Wrapping::None)
             .into()
     };
-    let (shown, more) = shown_ports(host);
+    let (shown, hidden) = shown_ports(host);
     let mut ports: Vec<Element<'a, Message>> = shown
         .into_iter()
         .map(|number| {
@@ -471,10 +471,30 @@ fn ports_cell<'a>(
             port(number.to_string(), color)
         })
         .collect();
-    if more > 0 {
-        ports.push(port(format!("+{more}"), tone));
+    if !hidden.is_empty() {
+        let tone = if hidden.iter().any(|number| opened.contains(number)) {
+            palette.success
+        } else {
+            palette.muted
+        };
+        let list = hidden
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        ports.push(
+            tooltip(
+                style::badge(format!("+{} more", hidden.len()), tone),
+                container(text(list).size(12).font(style::MONO))
+                    .padding([space::XS, space::S])
+                    .max_width(220)
+                    .style(style::card(palette)),
+                tooltip::Position::Bottom,
+            )
+            .into(),
+        );
     }
-    container(row(ports).spacing(space::S))
+    container(row(ports).spacing(space::S).align_y(Alignment::Center))
         .width(width)
         .clip(true)
         .into()
@@ -556,7 +576,10 @@ mod tests {
             open: vec![21, 22, 80, 139, 443, 445, 5000],
             filtered: vec![],
         });
-        assert_eq!(shown_ports(&host), (vec![21, 22, 80, 139, 443], 2));
+        assert_eq!(
+            shown_ports(&host),
+            (vec![21, 22, 80, 139, 443], vec![445, 5000])
+        );
     }
 
     #[test]

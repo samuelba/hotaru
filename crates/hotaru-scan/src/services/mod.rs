@@ -64,9 +64,50 @@ async fn greeting(stream: &mut TcpStream) -> Option<String> {
         .await
         .ok()?
         .ok()?;
-    let line = String::from_utf8_lossy(&buffer[..length]);
-    let line = http::clip(line.lines().next().unwrap_or_default(), 120);
-    (!line.is_empty()).then_some(line)
+    readable(&buffer[..length])
+}
+
+/// The first line of a greeting as text, or nothing when the server spoke a binary protocol.
+fn readable(raw: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(&without_telnet_commands(raw)).into_owned();
+    let line = text.lines().find(|line| !line.trim().is_empty())?;
+    if line
+        .chars()
+        .any(|c| c.is_control() && c != '\t' && c != '\r')
+    {
+        return None;
+    }
+    let line = http::clip(&line.replace(char::REPLACEMENT_CHARACTER, ""), 120);
+    line.chars().any(char::is_alphanumeric).then_some(line)
+}
+
+/// The bytes left once Telnet option negotiation (`IAC …`) is taken out.
+fn without_telnet_commands(raw: &[u8]) -> Vec<u8> {
+    const IAC: u8 = 0xff;
+    const SB: u8 = 0xfa;
+    const SE: u8 = 0xf0;
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] != IAC {
+            out.push(raw[i]);
+            i += 1;
+            continue;
+        }
+        i += match raw.get(i + 1) {
+            Some(&IAC) => {
+                out.push(IAC);
+                2
+            }
+            Some(&SB) => raw[i..]
+                .windows(2)
+                .position(|pair| pair == [IAC, SE])
+                .map_or(raw.len() - i, |end| end + 2),
+            Some(0xfb..=0xfe) => 3,
+            _ => 2,
+        };
+    }
+    out
 }
 
 fn classify_greeting(line: &str) -> Service {
@@ -140,6 +181,28 @@ mod tests {
             Some(Service::Banner {
                 text: "220 nas FTP server ready".to_owned()
             })
+        );
+    }
+
+    #[test]
+    fn telnet_negotiation_is_not_a_greeting() {
+        let negotiation = b"\xff\xfd\x18\xff\xfd\x20\xff\xfd\x23\xff\xfd\x27";
+        assert_eq!(readable(negotiation), None);
+        let with_text = b"\xff\xfb\x01\xff\xfa\x18\x01\xff\xf0\r\nnas login: ";
+        assert_eq!(readable(with_text).as_deref(), Some("nas login:"));
+    }
+
+    #[test]
+    fn binary_greetings_are_dropped() {
+        assert_eq!(readable(b"J\0\0\0\n8.0.32\0"), None);
+        assert_eq!(readable(b"\x80\x81\x82\r\n"), None);
+    }
+
+    #[test]
+    fn stray_bytes_are_left_out_of_a_text_greeting() {
+        assert_eq!(
+            readable(b"220 Willkommen \xe4 FTP\r\n").as_deref(),
+            Some("220 Willkommen FTP")
         );
     }
 
