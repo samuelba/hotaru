@@ -5,8 +5,7 @@
 
 ### Bug Fixes
 
-* **desktop:** end the launch's busy cursor with its activation token ([383d9b3](https://github.com/samuelba/hotaru/commit/383d9b3e4cae93752f4b4200be263e27fd1db667))
-* **desktop:** end the launch's busy cursor with its activation token ([305c99b](https://github.com/samuelba/hotaru/commit/305c99b183305aa34cbb15985351a9cbcc9ea1c6))
+* **desktop:** end the launch's busy cursor with its activation token (@samuelba) ([305c99b](https://github.com/samuelba/hotaru/commit/305c99b183305aa34cbb15985351a9cbcc9ea1c6))
 
 ## [0.2.0](https://github.com/samuelba/hotaru/compare/v0.1.0...v0.2.0) (2026-12-02)
 
