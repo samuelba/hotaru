@@ -5,26 +5,21 @@
 
 ### Features
 
-* **scan:** find IPv6 devices on the networks you scan ([5f1c3f1](https://github.com/samuelba/hotaru/commit/5f1c3f1fd4cd586a869a8294d3c4599a16b8e969))
-* **ui:** clear the scan history from the sidebar ([b68552e](https://github.com/samuelba/hotaru/commit/b68552e1bce8c13dac5cb17e8e070670ede29317))
-* **ui:** click the past scan on screen again to go back to live ([a397066](https://github.com/samuelba/hotaru/commit/a3970668d2b158cceb59a7a4d371f10094e94f3b))
-* **ui:** click the past scan on screen again to go back to live ([f48671f](https://github.com/samuelba/hotaru/commit/f48671f9c4d5f604ce9f18f2aedadf5623d6687e))
-* **ui:** click the selected host again to close its details ([f528ff0](https://github.com/samuelba/hotaru/commit/f528ff0dbf0acda632dc206b25dbb41a5f85ba3e))
-* **ui:** compare two past scans from the history ([8196578](https://github.com/samuelba/hotaru/commit/8196578d4a1d6578324d2832db67c8739aeb9c14))
-* **ui:** compare two past scans from the history ([59273ee](https://github.com/samuelba/hotaru/commit/59273eea881b8fd232a429599a10b702a45ae7d0))
-* **ui:** scan the targets of a past scan again from its banner ([86338dd](https://github.com/samuelba/hotaru/commit/86338ddbed29d5c157a7edc84dbd2b24cf9e4ab4))
+* **scan:** find IPv6 devices on the networks you scan (@samuelba) ([5f1c3f1](https://github.com/samuelba/hotaru/commit/5f1c3f1fd4cd586a869a8294d3c4599a16b8e969))
+* **ui:** clear the scan history from the sidebar (@samuelba) ([b68552e](https://github.com/samuelba/hotaru/commit/b68552e1bce8c13dac5cb17e8e070670ede29317))
+* **ui:** click the past scan on screen again to go back to live (@samuelba) ([f48671f](https://github.com/samuelba/hotaru/commit/f48671f9c4d5f604ce9f18f2aedadf5623d6687e))
+* **ui:** click the selected host again to close its details (@samuelba) ([f528ff0](https://github.com/samuelba/hotaru/commit/f528ff0dbf0acda632dc206b25dbb41a5f85ba3e))
+* **ui:** compare two past scans from the history (@samuelba) ([59273ee](https://github.com/samuelba/hotaru/commit/59273eea881b8fd232a429599a10b702a45ae7d0))
+* **ui:** scan the targets of a past scan again from its banner (@samuelba) ([86338dd](https://github.com/samuelba/hotaru/commit/86338ddbed29d5c157a7edc84dbd2b24cf9e4ab4))
 
 
 ### Bug Fixes
 
-* drop binary service greetings and list hidden ports on hover ([f9af82f](https://github.com/samuelba/hotaru/commit/f9af82f5f259f7ed91461dd50847beb72a7cfbee))
-* drop binary service greetings and list hidden ports on hover ([0efeaca](https://github.com/samuelba/hotaru/commit/0efeacaae7df30affa2e5bb7793eef0c8f371f56))
-* **scan:** stop counting hosts up from stale ARP entries ([ba13584](https://github.com/samuelba/hotaru/commit/ba1358441e090c55a3dc0271d9ddf1f91c10e31c))
-* **scan:** wait 3 s for each port by default and offer 5 s and 10 s ([3bf5d4f](https://github.com/samuelba/hotaru/commit/3bf5d4f4e246f471d329a88ed02107df4f6d4e28))
-* **scan:** wait 3 s for each port by default and offer 5 s and 10 s ([06e5fcc](https://github.com/samuelba/hotaru/commit/06e5fccd4739d4824f5d5fe3f46c2f421b9acd32))
-* **ui:** keep the device list's scrollbar beside the rows, not over them ([1b2ab3d](https://github.com/samuelba/hotaru/commit/1b2ab3d8617ec72a7ea1b2cfe2967cdaca26da27))
-* **ui:** sidebar layout ([9bfde6a](https://github.com/samuelba/hotaru/commit/9bfde6a75be42fc8c9a7875b43e9d82f712c4b06))
-* **ui:** sidebar layout ([6dbcb5e](https://github.com/samuelba/hotaru/commit/6dbcb5ef3d6cc0c20e29979ea03f57d700d252b0))
+* drop binary service greetings and list hidden ports on hover (@samuelba) ([0efeaca](https://github.com/samuelba/hotaru/commit/0efeacaae7df30affa2e5bb7793eef0c8f371f56))
+* **scan:** stop counting hosts up from stale ARP entries (@samuelba) ([ba13584](https://github.com/samuelba/hotaru/commit/ba1358441e090c55a3dc0271d9ddf1f91c10e31c))
+* **scan:** wait 3 s for each port by default and offer 5 s and 10 s (@samuelba) ([06e5fcc](https://github.com/samuelba/hotaru/commit/06e5fccd4739d4824f5d5fe3f46c2f421b9acd32))
+* **ui:** keep the device list's scrollbar beside the rows, not over them (@samuelba) ([1b2ab3d](https://github.com/samuelba/hotaru/commit/1b2ab3d8617ec72a7ea1b2cfe2967cdaca26da27))
+* **ui:** sidebar layout (@samuelba) ([6dbcb5e](https://github.com/samuelba/hotaru/commit/6dbcb5ef3d6cc0c20e29979ea03f57d700d252b0))
 
 ## 0.1.0 (2026-12-01)
 
