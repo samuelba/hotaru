@@ -245,7 +245,8 @@ mod tests {
             hosts: hosts
                 .iter()
                 .map(|&last| hotaru_scan::history::Seen {
-                    ip: std::net::Ipv4Addr::new(192, 168, 1, last),
+                    ip: std::net::IpAddr::from([192, 168, 1, last]),
+                    ipv6: Vec::new(),
                     mac: None,
                     name: None,
                     ports: Vec::new(),

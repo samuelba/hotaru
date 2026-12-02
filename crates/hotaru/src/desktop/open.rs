@@ -28,7 +28,7 @@ pub enum Kind {
 
 /// The built-in actions that fit what `host` has open.
 pub fn actions(host: &Host) -> Vec<Action> {
-    let ip = host.ip;
+    let ip = hotaru_scan::scope::url_host(host.ip);
     let open = |port| host.open_ports().any(|p| p == port);
     let mut actions = Vec::new();
     for port in host.open_ports() {
@@ -54,7 +54,7 @@ pub fn actions(host: &Host) -> Vec<Action> {
     if open(22)
         && let Some((program, mut args)) = terminal()
     {
-        args.extend(["ssh".to_owned(), ip.to_string()]);
+        args.extend(["ssh".to_owned(), hotaru_scan::scope::zoned(host.ip)]);
         actions.push(Action {
             label: "SSH".to_owned(),
             kind: Kind::Terminal,
@@ -106,7 +106,7 @@ pub fn custom(name: &str, template: &str, host: &Host) -> Option<Action> {
         .unwrap_or_default();
     // A device may call itself `-oProxyCommand=…`; a leading dash must not turn its name into
     // an option of the user's command.
-    let ip = host.ip.to_string();
+    let ip = hotaru_scan::scope::zoned(host.ip);
     let host_name = host
         .name()
         .map(|name| name.trim_start_matches(['-', ' ']))

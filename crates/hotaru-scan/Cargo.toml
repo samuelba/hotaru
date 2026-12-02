@@ -33,6 +33,7 @@ tracing.workspace = true
 x509-parser = "0.18"
 
 [dev-dependencies]
+ron = "0.12"
 proptest = "1"
 rcgen = "0.14"
 tokio = { workspace = true, features = ["test-util"] }

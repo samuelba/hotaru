@@ -1,7 +1,7 @@
 //! What a scan learns about one host, and the patches that fill it in as answers arrive.
 
 use std::fmt;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -74,6 +74,34 @@ impl<'de> Deserialize<'de> for Mac {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
         text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// How far an IPv6 address reaches, from widest to narrowest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ipv6Scope {
+    /// Reachable from the internet, where firewalls allow.
+    Global,
+    /// Private to the network (`fc00::/7`).
+    UniqueLocal,
+    /// Only on the link (`fe80::/10`).
+    LinkLocal,
+}
+
+impl Ipv6Scope {
+    pub fn of(address: Ipv6Addr) -> Self {
+        if address.is_unicast_link_local() {
+            Self::LinkLocal
+        } else if address.is_unique_local() {
+            Self::UniqueLocal
+        } else {
+            Self::Global
+        }
+    }
+
+    /// Sorts addresses widest first, so the one to show and connect to leads.
+    pub fn rank(address: &Ipv6Addr) -> (Self, Ipv6Addr) {
+        (Self::of(*address), *address)
     }
 }
 
@@ -189,11 +217,14 @@ pub struct NetBios {
     pub mac: Option<Mac>,
 }
 
-/// Everything known about one address.
+/// Everything known about one device, by the address it was found at.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Host {
-    pub ip: Ipv4Addr,
+    pub ip: IpAddr,
     pub alive: bool,
+    /// More IPv6 addresses of the same device, global ones first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ipv6: Vec<Ipv6Addr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ping: Option<Ping>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,13 +267,16 @@ pub enum HostPatch {
     Mdns(Mdns),
     Upnp(Upnp),
     NetBios(NetBios),
+    /// Another IPv6 address of the same device.
+    Ipv6(Ipv6Addr),
 }
 
 impl Host {
-    pub fn new(ip: Ipv4Addr) -> Self {
+    pub fn new(ip: impl Into<IpAddr>) -> Self {
         Self {
-            ip,
+            ip: ip.into(),
             alive: false,
+            ipv6: Vec::new(),
             ping: None,
             hostname: None,
             mac: None,
@@ -308,6 +342,39 @@ impl Host {
                 }
                 self.netbios = Some(netbios);
             }
+            HostPatch::Ipv6(address) => {
+                if self.ip != IpAddr::V6(address) && !self.ipv6.contains(&address) {
+                    self.ipv6.push(address);
+                    self.ipv6.sort_by_key(Ipv6Scope::rank);
+                }
+            }
+        }
+    }
+
+    /// All the IPv6 addresses of the device: the one it was found at, when IPv6, then the others.
+    pub fn ipv6_addresses(&self) -> impl Iterator<Item = Ipv6Addr> + '_ {
+        let found = match self.ip {
+            IpAddr::V6(address) => Some(address),
+            IpAddr::V4(_) => None,
+        };
+        found.into_iter().chain(self.ipv6.iter().copied())
+    }
+
+    /// Keeps what arrived about this host before its probe did, such as a multicast announcement.
+    pub fn merge(&mut self, earlier: Host) {
+        self.alive |= earlier.alive;
+        self.hostname = self.hostname.take().or(earlier.hostname);
+        self.mdns = self.mdns.take().or(earlier.mdns);
+        self.upnp = self.upnp.take().or(earlier.upnp);
+        self.netbios = self.netbios.take().or(earlier.netbios);
+        if self.open.is_empty() {
+            self.open = earlier.open;
+            self.filtered = earlier.filtered;
+        }
+        self.mac = self.mac.or(earlier.mac);
+        self.vendor = self.vendor.take().or(earlier.vendor);
+        for address in earlier.ipv6 {
+            self.apply(HostPatch::Ipv6(address));
         }
     }
 
@@ -374,7 +441,7 @@ mod tests {
     use super::*;
 
     fn host() -> Host {
-        Host::new(Ipv4Addr::new(192, 168, 1, 20))
+        Host::new(std::net::Ipv4Addr::new(192, 168, 1, 20))
     }
 
     #[test]

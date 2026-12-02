@@ -3,7 +3,7 @@
 pub mod http;
 pub mod tls;
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::IpAddr;
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt as _;
@@ -24,16 +24,16 @@ const HTTP_PORTS: &[u16] = &[
 const GREETING: Duration = Duration::from_millis(600);
 
 /// Finds out what answers on `port`, within `timeout`.
-pub async fn detect(ip: Ipv4Addr, port: u16, timeout: Duration) -> Option<Service> {
+pub async fn detect(ip: IpAddr, port: u16, timeout: Duration) -> Option<Service> {
     tokio::time::timeout(timeout, detect_unbounded(ip, port))
         .await
         .ok()
         .flatten()
 }
 
-async fn detect_unbounded(ip: Ipv4Addr, port: u16) -> Option<Service> {
-    let connect = || TcpStream::connect(SocketAddr::from((ip, port)));
-    let host = ip.to_string();
+async fn detect_unbounded(ip: IpAddr, port: u16) -> Option<Service> {
+    let connect = || TcpStream::connect(crate::scope::socket(ip, port));
+    let host = crate::scope::url_host(ip);
     if TLS_PORTS.contains(&port) {
         let (mut session, certificate) = tls::handshake(connect().await.ok()?, ip).await?;
         if HTTPS_PORTS.contains(&port)
@@ -83,10 +83,33 @@ fn classify_greeting(line: &str) -> Service {
 
 #[cfg(test)]
 mod tests {
+    const LOCALHOST: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+
     use tokio::io::AsyncWriteExt as _;
     use tokio::net::TcpListener;
 
     use super::*;
+
+    #[tokio::test]
+    async fn ipv6_web_servers_get_a_bracketed_host() {
+        let Ok(listener) = TcpListener::bind("[::1]:0").await else {
+            return;
+        };
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let length = socket.read(&mut request).await.unwrap();
+            let _ = socket
+                .write_all(b"HTTP/1.0 200 OK\r\n\r\n<title>Six</title>")
+                .await;
+            String::from_utf8_lossy(&request[..length]).into_owned()
+        });
+        let ip = IpAddr::V6(std::net::Ipv6Addr::LOCALHOST);
+        let service = detect(ip, port, Duration::from_secs(3)).await;
+        assert_eq!(service.unwrap().summary(), "Six");
+        assert!(server.await.unwrap().contains("Host: [::1]\r\n"));
+    }
 
     async fn serve_once(reply: &'static [u8], wait_for_request: bool) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -106,14 +129,14 @@ mod tests {
     async fn greetings_name_the_server() {
         let port = serve_once(b"SSH-2.0-OpenSSH_9.6\r\n", false).await;
         assert_eq!(
-            detect(Ipv4Addr::LOCALHOST, port, Duration::from_secs(3)).await,
+            detect(LOCALHOST, port, Duration::from_secs(3)).await,
             Some(Service::Ssh {
                 version: "SSH-2.0-OpenSSH_9.6".to_owned()
             })
         );
         let port = serve_once(b"220 nas FTP server ready\r\n", false).await;
         assert_eq!(
-            detect(Ipv4Addr::LOCALHOST, port, Duration::from_secs(3)).await,
+            detect(LOCALHOST, port, Duration::from_secs(3)).await,
             Some(Service::Banner {
                 text: "220 nas FTP server ready".to_owned()
             })
@@ -127,8 +150,7 @@ mod tests {
             true,
         )
         .await;
-        let Some(Service::Http(http)) =
-            detect(Ipv4Addr::LOCALHOST, port, Duration::from_secs(3)).await
+        let Some(Service::Http(http)) = detect(LOCALHOST, port, Duration::from_secs(3)).await
         else {
             panic!("expected a web page");
         };
@@ -145,7 +167,7 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(5)).await;
         });
         assert_eq!(
-            detect(Ipv4Addr::LOCALHOST, port, Duration::from_millis(900)).await,
+            detect(LOCALHOST, port, Duration::from_millis(900)).await,
             None
         );
     }

@@ -82,10 +82,7 @@ fn targets(given: &[String]) -> anyhow::Result<Targets> {
     Targets::parse(&text).map_err(anyhow::Error::msg)
 }
 
-async fn scan(
-    spec: ScanSpec,
-    progress: bool,
-) -> anyhow::Result<IndexMap<std::net::Ipv4Addr, Host>> {
+async fn scan(spec: ScanSpec, progress: bool) -> anyhow::Result<IndexMap<std::net::IpAddr, Host>> {
     let cancel = CancellationToken::new();
     let interrupt = cancel.clone();
     tokio::spawn(async move {
@@ -93,7 +90,7 @@ async fn scan(
             interrupt.cancel();
         }
     });
-    let mut hosts: IndexMap<std::net::Ipv4Addr, Host> = IndexMap::new();
+    let mut hosts: IndexMap<std::net::IpAddr, Host> = IndexMap::new();
     let mut total = 0;
     let mut probed = 0;
     let mut events = std::pin::pin!(hotaru_scan::scan(spec, cancel));
@@ -104,7 +101,7 @@ async fn scan(
                 probed += 1;
                 let entry = hosts.entry(host.ip).or_insert_with(|| Host::new(host.ip));
                 let earlier = std::mem::replace(entry, *host);
-                merge(entry, earlier);
+                entry.merge(earlier);
                 if progress {
                     let alive = hosts.values().filter(|host| host.alive).count();
                     eprint!("\r\x1b[2KScanned {probed} of {total} · {alive} up");
@@ -140,21 +137,6 @@ async fn scan(
     }
     hosts.sort_by(|a, _, b, _| a.cmp(b));
     Ok(hosts)
-}
-
-/// Keeps what arrived about a host before its probe did, such as a multicast announcement.
-fn merge(probed: &mut Host, earlier: Host) {
-    probed.alive |= earlier.alive;
-    probed.hostname = probed.hostname.take().or(earlier.hostname);
-    probed.mdns = probed.mdns.take().or(earlier.mdns);
-    probed.upnp = probed.upnp.take().or(earlier.upnp);
-    probed.netbios = probed.netbios.take().or(earlier.netbios);
-    if probed.open.is_empty() {
-        probed.open = earlier.open;
-        probed.filtered = earlier.filtered;
-    }
-    probed.mac = probed.mac.or(earlier.mac);
-    probed.vendor = probed.vendor.take().or(earlier.vendor);
 }
 
 fn seconds(elapsed: Duration) -> String {
@@ -233,7 +215,7 @@ mod tests {
         earlier.apply(HostPatch::Hostname("nas".to_owned()));
         earlier.apply(HostPatch::Seen);
         let mut probed = Host::new(ip);
-        merge(&mut probed, earlier);
+        probed.merge(earlier);
         assert!(probed.alive);
         assert_eq!(probed.hostname.as_deref(), Some("nas"));
     }

@@ -1,24 +1,26 @@
 //! Asking the network who is there and what they are called, beyond pings.
 
+pub mod ipv6;
 pub mod mdns;
 pub mod netbios;
 pub mod ssdp;
 
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
 
 use crate::host::HostPatch;
-use crate::targets::Targets;
 
-/// Listens for multicast announcements for `window`, sending patches for the hosts in
-/// `targets`.
-pub async fn listen(
-    window: Duration,
-    targets: Targets,
-    patches: mpsc::Sender<(Ipv4Addr, HostPatch)>,
-) {
+/// What one device said about itself, and the addresses it said it from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Announcement {
+    pub addresses: Vec<IpAddr>,
+    pub patch: HostPatch,
+}
+
+/// Listens for multicast announcements for `window`, sending each one on.
+pub async fn listen(window: Duration, announcements: mpsc::Sender<Announcement>) {
     let (mdns_found, mut mdns) = mpsc::channel(64);
     let (ssdp_found, mut ssdp) = mpsc::channel(64);
     let forward = async {
@@ -28,15 +30,18 @@ pub async fn listen(
             let found = tokio::select! {
                 found = mdns.recv(), if mdns_open => {
                     mdns_open = found.is_some();
-                    found.map(|(ip, found)| (ip, HostPatch::Mdns(found)))
+                    found.map(|(addresses, found)| Announcement { addresses, patch: HostPatch::Mdns(found) })
                 }
                 found = ssdp.recv(), if ssdp_open => {
                     ssdp_open = found.is_some();
-                    found.map(|(ip, found)| (ip, HostPatch::Upnp(found)))
+                    found.map(|(ip, found)| Announcement {
+                        addresses: vec![IpAddr::V4(ip)],
+                        patch: HostPatch::Upnp(found),
+                    })
                 }
             };
-            let Some((ip, patch)) = found else { continue };
-            if targets.contains(ip) && patches.send((ip, patch)).await.is_err() {
+            let Some(announcement) = found else { continue };
+            if announcements.send(announcement).await.is_err() {
                 break;
             }
         }
@@ -55,14 +60,13 @@ mod tests {
     #[tokio::test]
     async fn listening_ends_with_its_window() {
         let (patches, mut received) = mpsc::channel(64);
-        let targets = Targets::parse("192.0.2.0/24").unwrap();
+        let drain = tokio::spawn(async move { while received.recv().await.is_some() {} });
         tokio::time::timeout(
             Duration::from_secs(10),
-            listen(Duration::from_millis(300), targets, patches),
+            listen(Duration::from_millis(300), patches),
         )
         .await
         .unwrap();
-        // TEST-NET-1 hosts never announce themselves.
-        assert!(received.try_recv().is_err());
+        drain.await.unwrap();
     }
 }

@@ -2,7 +2,7 @@
 //! moved to another address, or opened and closed ports.
 
 use std::collections::{BTreeMap, HashSet};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv6Addr};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,9 @@ use crate::host::{Host, Mac, Ping};
 /// A host as a past scan saw it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Seen {
-    pub ip: Ipv4Addr,
+    pub ip: IpAddr,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ipv6: Vec<Ipv6Addr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mac: Option<Mac>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -20,6 +22,13 @@ pub struct Seen {
     pub ports: Vec<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ping: Option<Ping>,
+}
+
+impl Seen {
+    /// Whether `ip` is one of the host's addresses.
+    fn has(&self, ip: IpAddr) -> bool {
+        self.ip == ip || matches!(ip, IpAddr::V6(address) if self.ipv6.contains(&address))
+    }
 }
 
 /// The hosts one scan found up.
@@ -46,6 +55,7 @@ impl Snapshot {
             .filter(|host| host.alive)
             .map(|host| Seen {
                 ip: host.ip,
+                ipv6: host.ipv6.clone(),
                 mac: host.mac,
                 name: host.name().map(str::to_owned),
                 ports: host.open_ports().collect(),
@@ -67,7 +77,7 @@ pub enum Change {
     Gone,
     /// The same device, now at another address.
     Moved {
-        from: Ipv4Addr,
+        from: IpAddr,
     },
     Ports {
         opened: Vec<u16>,
@@ -76,8 +86,10 @@ pub enum Change {
 }
 
 /// What changed from `before` to `after`, by the address each host has now (or had, when gone).
-/// Hosts are matched by hardware address where both scans know it, else by IP address.
-pub fn diff(before: &Snapshot, after: &Snapshot) -> BTreeMap<Ipv4Addr, Change> {
+/// Hosts are matched by hardware address where both scans know it, else by IP address. A device
+/// moved only when its old address is none of its addresses now, and not merely a new IPv6
+/// address: IPv6 privacy addresses change by themselves.
+pub fn diff(before: &Snapshot, after: &Snapshot) -> BTreeMap<IpAddr, Change> {
     let compare_ports = before.ports == after.ports;
     let mut matched = HashSet::new();
     let mut changes = BTreeMap::new();
@@ -95,7 +107,8 @@ pub fn diff(before: &Snapshot, after: &Snapshot) -> BTreeMap<Ipv4Addr, Change> {
             continue;
         };
         matched.insert(index);
-        if old.ip != host.ip {
+        let moved = !host.has(old.ip) && (old.ip.is_ipv4() || host.ip.is_ipv4());
+        if moved {
             changes.insert(host.ip, Change::Moved { from: old.ip });
             continue;
         }
@@ -128,11 +141,14 @@ pub fn diff(before: &Snapshot, after: &Snapshot) -> BTreeMap<Ipv4Addr, Change> {
 
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv4Addr;
+
     use super::*;
 
     fn seen(last: u8, mac: Option<u8>, ports: &[u16]) -> Seen {
         Seen {
-            ip: Ipv4Addr::new(10, 0, 0, last),
+            ip: Ipv4Addr::new(10, 0, 0, last).into(),
+            ipv6: Vec::new(),
             mac: mac.map(|byte| Mac([0, 0, 0, 0, 0, byte])),
             name: None,
             ports: ports.to_vec(),
@@ -168,7 +184,7 @@ mod tests {
             seen(4, None, &[]),
         ]);
         let changes = diff(&before, &after);
-        let ip = |last| Ipv4Addr::new(10, 0, 0, last);
+        let ip = |last| IpAddr::V4(Ipv4Addr::new(10, 0, 0, last));
         assert_eq!(changes[&ip(9)], Change::Moved { from: ip(2) });
         assert_eq!(changes[&ip(4)], Change::New);
         assert_eq!(changes[&ip(3)], Change::Gone);
@@ -177,11 +193,34 @@ mod tests {
     }
 
     #[test]
+    fn a_new_ipv6_privacy_address_is_no_move() {
+        let at = |ip: &str| Seen {
+            ip: ip.parse().unwrap(),
+            ..seen(0, Some(1), &[])
+        };
+        let before = snapshot(vec![at("2001:db8::aaaa")]);
+        let after = snapshot(vec![at("2001:db8::bbbb")]);
+        assert!(diff(&before, &after).is_empty());
+        let found_over_ipv4 = snapshot(vec![Seen {
+            ipv6: vec!["2001:db8::aaaa".parse().unwrap()],
+            ..at("10.0.0.7")
+        }]);
+        assert!(diff(&before, &found_over_ipv4).is_empty());
+        let moved_to_ipv4 = snapshot(vec![at("10.0.0.7")]);
+        assert_eq!(
+            diff(&before, &moved_to_ipv4)[&at("10.0.0.7").ip],
+            Change::Moved {
+                from: at("2001:db8::aaaa").ip
+            }
+        );
+    }
+
+    #[test]
     fn ports_are_compared_only_between_like_scans() {
         let before = snapshot(vec![seen(1, Some(1), &[22, 80])]);
         let after = snapshot(vec![seen(1, Some(1), &[80, 443])]);
         assert_eq!(
-            diff(&before, &after)[&Ipv4Addr::new(10, 0, 0, 1)],
+            diff(&before, &after)[&IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))],
             Change::Ports {
                 opened: vec![443],
                 closed: vec![22]
@@ -216,5 +255,13 @@ mod tests {
         let json = r#"{"targets":"t","ports":"p","taken":5,"hosts":[{"ip":"10.0.0.1"}]}"#;
         let snapshot: Snapshot = serde_json::from_str(json).unwrap();
         assert_eq!(snapshot.hosts[0].ping, None);
+    }
+
+    #[test]
+    fn snapshots_saved_before_ipv6_still_load() {
+        let ron = r#"(targets: "t", ports: "p", taken: 5, hosts: [(ip: "10.0.0.1", ports: [22])])"#;
+        let snapshot: Snapshot = ron::from_str(ron).unwrap();
+        assert_eq!(snapshot.hosts[0].ip, IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)));
+        assert!(snapshot.hosts[0].ipv6.is_empty());
     }
 }

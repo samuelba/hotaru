@@ -19,11 +19,16 @@ pub const ROW: f32 = 34.0;
 const OVERSCAN: usize = 6;
 const STATUS: f32 = 14.0;
 const KIND: f32 = 22.0;
+/// Wide enough for any IPv4 address.
 const ADDRESS: f32 = 124.0;
+/// Per character of an IPv6 address, in the monospaced font.
+const ADDRESS_CHAR: f32 = 8.3;
+const IPV6_BADGE: f32 = 44.0;
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let palette = app.palette;
     let rows = app.rows();
+    let address = address_width(app, &rows);
     let body: Element<'_, Message> = if rows.is_empty() {
         empty(app)
     } else {
@@ -32,7 +37,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         let mut list = column![spacer().height(gap(first))];
         for (index, ip) in rows.iter().enumerate().take(last).skip(first) {
             if let Some(host) = app.results.hosts.get(ip) {
-                list = list.push(row_view(app, host, index));
+                list = list.push(row_view(app, host, index, address));
             }
         }
         list = list.push(spacer().height(gap(rows.len() - last)));
@@ -41,7 +46,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .height(Length::Fill)
             .into()
     };
-    container(column![header(app), body].spacing(space::XS))
+    container(column![header(app, address), body].spacing(space::XS))
         .padding(space::XS)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -70,7 +75,20 @@ fn gap(rows: usize) -> f32 {
     rows as f32 * ROW
 }
 
-fn header(app: &App) -> Element<'_, Message> {
+/// The address column grows only for the IPv6 addresses and badges it shows.
+#[allow(clippy::cast_precision_loss)]
+fn address_width(app: &App, rows: &[std::net::IpAddr]) -> f32 {
+    rows.iter()
+        .filter_map(|ip| app.results.hosts.get(ip))
+        .map(|host| match host.ip {
+            std::net::IpAddr::V4(_) if host.ipv6.is_empty() => ADDRESS,
+            std::net::IpAddr::V4(_) => ADDRESS + IPV6_BADGE,
+            std::net::IpAddr::V6(ip) => ip.to_string().len() as f32 * ADDRESS_CHAR,
+        })
+        .fold(ADDRESS, f32::max)
+}
+
+fn header(app: &App, address: f32) -> Element<'_, Message> {
     let palette = app.palette;
     let sortable = |label: &'static str, key: Option<SortKey>, width: Length| {
         let mut content = row![text(label).size(12).wrapping(text::Wrapping::None)]
@@ -102,7 +120,7 @@ fn header(app: &App) -> Element<'_, Message> {
     };
     let mut cells = row![
         spacer().width(STATUS + KIND + space::S * 2.0),
-        sortable("Address", Some(SortKey::Ip), Length::Fixed(ADDRESS)),
+        sortable("Address", Some(SortKey::Ip), Length::Fixed(address)),
     ]
     .spacing(space::S)
     .align_y(Alignment::Center);
@@ -154,7 +172,7 @@ fn sort_key(column: Column) -> Option<SortKey> {
     }
 }
 
-fn row_view<'a>(app: &'a App, host: &'a Host, index: usize) -> Element<'a, Message> {
+fn row_view<'a>(app: &'a App, host: &'a Host, index: usize, address: f32) -> Element<'a, Message> {
     let palette = app.palette;
     let change = app.results.changes.get(&host.ip);
     let gone = change == Some(&Change::Gone);
@@ -189,7 +207,7 @@ fn row_view<'a>(app: &'a App, host: &'a Host, index: usize) -> Element<'a, Messa
     let mut cells = row![
         container(dot).width(STATUS).center_x(STATUS),
         container(style::icon(style::kind_icon(kind), 16.0, tone)).width(KIND),
-        cell(host.ip.to_string(), tone, Length::Fixed(ADDRESS), true),
+        address_cell(palette, host, tone, address),
     ]
     .spacing(space::S)
     .align_y(Alignment::Center);
@@ -255,6 +273,29 @@ fn row_view<'a>(app: &'a App, host: &'a Host, index: usize) -> Element<'a, Messa
         .on_press(Message::Select(host.ip))
         .style(style::row(palette, selected, index % 2 == 1))
         .into()
+}
+
+/// The address, with a badge listing the device's IPv6 addresses when it has them too.
+fn address_cell(palette: Palette, host: &Host, tone: Color, width: f32) -> Element<'_, Message> {
+    let mut content = row![label(host.ip.to_string(), tone, true)]
+        .spacing(space::XS)
+        .align_y(Alignment::Center);
+    if host.ip.is_ipv4() && !host.ipv6.is_empty() {
+        let addresses = host
+            .ipv6
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        content = content.push(tooltip(
+            style::badge("IPv6", palette.muted),
+            container(text(addresses).size(12).font(style::MONO))
+                .padding([space::XS, space::S])
+                .style(style::card(palette)),
+            tooltip::Position::Bottom,
+        ));
+    }
+    container(content).width(width).clip(true).into()
 }
 
 fn name_cell<'a>(
@@ -333,14 +374,19 @@ pub fn change_badge(palette: Palette, change: &Change) -> (&'static str, Color) 
 }
 
 fn cell<'a>(value: String, color: Color, width: Length, mono: bool) -> Element<'a, Message> {
-    let mut label = text(value)
+    container(label(value, color, mono))
+        .width(width)
+        .clip(true)
+        .into()
+}
+
+/// The text of a cell, on one line.
+fn label<'a>(value: String, color: Color, mono: bool) -> iced::widget::Text<'a> {
+    let label = text(value)
         .size(13)
         .color(color)
         .wrapping(text::Wrapping::None);
-    if mono {
-        label = label.font(style::MONO);
-    }
-    container(label).width(width).clip(true).into()
+    if mono { label.font(style::MONO) } else { label }
 }
 
 fn ping(host: &Host) -> String {

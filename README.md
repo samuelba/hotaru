@@ -48,18 +48,22 @@ the release key, then **Restart**. **About Hotaru** checks on request. Turn the 
 | | |
 |---|---|
 | **Who is there** | Pings and TCP knocks across addresses, ranges (`10.0.0.1-50`), subnets (`192.168.1.0/24`) and host names, many at once. A host that answers ARP but ignores both still shows up. |
+| **IPv6** | IPv4 and IPv6 mix freely in the targets: `2001:db8::20`, `2001:db8::1-2001:db8::ff`, `2001:db8::/120`, or a link-local address on an interface such as `fe80::1%eth0`. A /64 is far too large to sweep, so scanning a local network also asks all its IPv6 devices to answer at once, and joins their addresses to the device's row by its hardware address. Devices seen only over IPv6 get a row of their own. |
 | **Names** | Reverse DNS, mDNS/Bonjour (“Living Room TV”), UPnP descriptions and NetBIOS names. |
 | **Vendors and types** | The maker from the hardware address (IEEE registry, bundled), and a guess at what the device is: router, printer, NAS, TV, speaker, camera, phone, computer, smart home. |
 | **Ports** | Presets from *Quick* to *1–1024*, or your own list such as `22,80,8000-8100`, which you can name and keep in the port menu. Ports that do not answer at all are listed as filtered. |
 | **Services** | Web page titles and servers, TLS certificates (who issued them, when they expire), SSH versions and other greetings. |
 | **What changed** | Each finished scan is kept. The next scan of the same targets marks devices that are **New**, **Gone**, **Moved** to another address, or whose **Ports** changed. |
+| **Compare scans** | Open a past scan, then press ⇄ on another scan of the same targets to see the newer one against the older, with the same badges. The details list the ports that opened and closed, and how the older scan saw a device that is gone, moved or new. Clear the history from the sidebar. |
 
-Select a host to see everything about it, give it a name of your own, open it in the browser,
+Select a host to see everything about it, including each IPv6 address with a word on what it is
+for (link-local, private or public). Give it a name of your own, open it in the browser,
 an SSH terminal, the file manager (SMB) or a remote desktop client, copy its address, send it a
 Wake-on-LAN packet, or watch a live ping. **Settings** adds commands of your own, such as
 `remmina -c rdp://{ip}`.
 
-**Export** writes the rows in view as CSV, JSON, text or an `ip:port` list.
+**Export** writes the rows in view as CSV, JSON, text or an `ip:port` list, with each device's
+IPv6 addresses.
 
 ### Keys
 
@@ -79,6 +83,7 @@ Wake-on-LAN packet, or watch a live ping. **Settings** adds commands of your own
 ```sh
 hotaru scan                                  # this machine's network
 hotaru scan 192.168.1.0/24 -p web -f json    # web ports, as JSON
+hotaru scan 2001:db8::/120 fe80::1%eth0      # IPv6 addresses and subnets
 hotaru scan Office --all -f csv -o office.csv
 hotaru ranges add Office 10.20.0.0/22
 hotaru networks

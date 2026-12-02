@@ -55,7 +55,8 @@ pub enum Ranges {
 #[allow(clippy::struct_excessive_bools)]
 pub struct ScanArgs {
     /// Addresses, ranges, subnets, host names or the name of a saved range, such as
-    /// `192.168.1.0/24`, `10.0.0.1-50` or `nas.local`. Defaults to this machine's network.
+    /// `192.168.1.0/24`, `10.0.0.1-50`, `2001:db8::20` or `nas.local`. Defaults to this
+    /// machine's network. Scanning a local network finds its IPv6 devices too.
     pub targets: Vec<String>,
     /// A preset (none, quick, common, web, remote, media, well-known) or ports like 22,80,8000-8100.
     #[arg(short, long, default_value = "common")]

@@ -32,6 +32,7 @@ pub enum Setting {
     Names(bool),
     Discovery(bool),
     Services(bool),
+    Ipv6(bool),
     ResetScan,
     Column(Column, bool),
     Appearance(Appearance),
@@ -59,6 +60,7 @@ impl Setting {
             Setting::Names(on) => scan.resolve_names = on,
             Setting::Discovery(on) => scan.discovery = on,
             Setting::Services(on) => scan.services = on,
+            Setting::Ipv6(on) => scan.ipv6 = on,
             Setting::ResetScan => *scan = Options::default(),
             Setting::Column(column, shown) => {
                 let wanted = |candidate: &Column| {
@@ -612,10 +614,12 @@ mod tests {
         Setting::Method(Method::Tcp).apply(&mut settings);
         Setting::PingTimeout(250).apply(&mut settings);
         Setting::Discovery(false).apply(&mut settings);
+        Setting::Ipv6(false).apply(&mut settings);
         Setting::Updates(false).apply(&mut settings);
         assert_eq!(settings.scan.method, Method::Tcp);
         assert_eq!(settings.scan.ping_timeout_ms, 250);
         assert!(!settings.scan.discovery);
+        assert!(!settings.scan.ipv6);
         assert!(!settings.check_updates);
         Setting::ResetScan.apply(&mut settings);
         assert_eq!(settings.scan, Options::default());
