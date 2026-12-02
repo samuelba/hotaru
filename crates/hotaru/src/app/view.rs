@@ -456,16 +456,7 @@ impl App {
         };
         match &self.updates.state {
             State::Available(_) => Some(vec![
-                primary_button(
-                    Icon::Export,
-                    if super::updates::Updates::can_install() {
-                        "Update"
-                    } else {
-                        "Download"
-                    },
-                    palette,
-                    release(Event::Install),
-                ),
+                super::updates::update_button(palette),
                 secondary_button("What’s new", palette, release(Event::Notes)),
                 secondary_button("Skip this version", palette, release(Event::Skip)),
                 close(),

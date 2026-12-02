@@ -379,12 +379,7 @@ fn about(app: &App) -> Element<'_, Message> {
     };
     let mut actions = row![check].spacing(space::S);
     if matches!(app.updates.state, updates::State::Available(_)) {
-        actions = actions.push(primary_button(
-            Icon::Export,
-            "Update",
-            palette,
-            Message::Release(updates::Event::Install),
-        ));
+        actions = actions.push(updates::update_button(palette));
     }
     column![
         row![

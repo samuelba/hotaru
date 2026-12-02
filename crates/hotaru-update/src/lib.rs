@@ -152,12 +152,32 @@ fn newer_than(current: &str, latest: Latest) -> Result<Option<Release>, UpdateEr
     }))
 }
 
+/// Where the .deb and .rpm put the binary.
+pub const PACKAGE_BINARY: &str = "/usr/bin/hotaru";
+/// The repository files the .deb and .rpm install (packaging/repo/), the separator of their
+/// `key: value` or `key=value` lines, and the command that updates from them.
+const REPOSITORIES: [(&str, char, &str); 2] = [
+    (
+        "/etc/apt/sources.list.d/hotaru.sources",
+        ':',
+        "sudo apt update && sudo apt upgrade",
+    ),
+    (
+        "/etc/yum.repos.d/hotaru.repo",
+        '=',
+        "sudo dnf upgrade --refresh",
+    ),
+];
+
 /// How the running binary was installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallKind {
     /// By `install.sh`. `installed` is the version the script last put in place: after an
     /// update it is newer than the running one, until Hotaru starts again.
     Script { installed: Option<Version> },
+    /// By the .deb or .rpm, with its repository turned on: the package manager updates it, as
+    /// `command` does.
+    Repository { command: &'static str },
     /// Built from source, or put in place by hand: only a link to the release helps.
     Other,
 }
@@ -165,6 +185,9 @@ pub enum InstallKind {
 /// How the binary at `running` was installed. `install.sh` puts it in `XDG_BIN_HOME` or
 /// `~/.local/bin`, as `directories` finds those.
 pub fn install_kind(running: Option<&Path>) -> InstallKind {
+    if running == Some(Path::new(PACKAGE_BINARY)) {
+        return repository(|path| std::fs::read_to_string(path).ok());
+    }
     let Some(dirs) = directories::BaseDirs::new() else {
         return InstallKind::Other;
     };
@@ -173,6 +196,29 @@ pub fn install_kind(running: Option<&Path>) -> InstallKind {
     };
     let marker = std::fs::read_to_string(dirs.data_dir().join(MARKER)).ok();
     kind_of(marker.as_deref(), running, &script_binary(bin_dir))
+}
+
+/// The first repository the package installed that is still turned on.
+fn repository(read: impl Fn(&str) -> Option<String>) -> InstallKind {
+    REPOSITORIES
+        .iter()
+        .find(|(path, separator, _)| read(path).is_some_and(|text| enabled(&text, *separator)))
+        .map_or(InstallKind::Other, |&(_, _, command)| {
+            InstallKind::Repository { command }
+        })
+}
+
+/// Whether a repository file leaves its repository on: apt's `Enabled: no` and dnf's
+/// `enabled=0` turn it off.
+fn enabled(text: &str, separator: char) -> bool {
+    !text.lines().any(|line| {
+        line.split_once(separator).is_some_and(|(key, value)| {
+            key.trim().eq_ignore_ascii_case("enabled")
+                && ["no", "0", "false", "off"]
+                    .iter()
+                    .any(|off| value.trim().eq_ignore_ascii_case(off))
+        })
+    })
 }
 
 /// Where `install.sh` put the binary, with links resolved as the running binary's path has them.
@@ -305,6 +351,49 @@ mod tests {
         );
         assert_eq!(script_binary(&dir.join("none")), dir.join("none/hotaru"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const APT: &str = include_str!("../../../packaging/repo/hotaru.sources");
+    const DNF: &str = include_str!("../../../packaging/repo/hotaru.repo");
+
+    fn files<'a>(files: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        |path| {
+            files
+                .iter()
+                .find(|(name, _)| *name == path)
+                .map(|(_, text)| (*text).to_owned())
+        }
+    }
+
+    #[test]
+    fn a_package_with_its_repository_updates_through_the_package_manager() {
+        assert_eq!(
+            repository(files(&[(REPOSITORIES[0].0, APT)])),
+            InstallKind::Repository {
+                command: REPOSITORIES[0].2
+            }
+        );
+        assert_eq!(
+            repository(files(&[(REPOSITORIES[1].0, DNF)])),
+            InstallKind::Repository {
+                command: REPOSITORIES[1].2
+            }
+        );
+    }
+
+    #[test]
+    fn a_turned_off_or_missing_repository_leaves_the_release_page() {
+        let apt_off = format!("{APT}Enabled: no\n");
+        let dnf_off = DNF.replace("enabled=1", "enabled = 0");
+        assert_eq!(
+            repository(files(&[(REPOSITORIES[0].0, &apt_off)])),
+            InstallKind::Other
+        );
+        assert_eq!(
+            repository(files(&[(REPOSITORIES[1].0, &dnf_off)])),
+            InstallKind::Other
+        );
+        assert_eq!(repository(files(&[])), InstallKind::Other);
     }
 
     #[test]

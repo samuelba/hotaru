@@ -4,11 +4,9 @@ use std::future::Future;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use surge_ping::{Client, Config, ICMP, PingIdentifier, PingSequence};
 use tokio::net::UdpSocket;
 use tokio::sync::Semaphore;
 
@@ -53,71 +51,35 @@ impl std::fmt::Display for Method {
 /// Lets every user send unprivileged pings, now and after a restart.
 pub const ALLOW_PINGS: &str = "echo 'net.ipv4.ping_group_range = 0 2147483647' | sudo tee /etc/sysctl.d/60-ping-group.conf\nsudo sysctl --system";
 
-/// Sends pings over unprivileged ICMP and `ICMPv6` sockets, which Linux allows for the groups in
-/// `net.ipv4.ping_group_range`, so no root or capabilities are needed.
-#[derive(Clone)]
+/// Sends pings over the process's ICMP sockets (see [`crate::icmp`]).
+#[derive(Debug, Clone, Copy)]
 pub struct Pinger {
-    v4: Option<Client>,
-    v6: Option<Client>,
+    v4: bool,
 }
-
-impl std::fmt::Debug for Pinger {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Pinger")
-            .field("available", &self.is_available())
-            .finish()
-    }
-}
-
-static IDENTIFIER: AtomicU16 = AtomicU16::new(1);
 
 impl Pinger {
-    /// Must run inside a tokio runtime.
     pub fn new() -> Self {
-        let client = |kind| {
-            let config = Config::builder()
-                .kind(kind)
-                .sock_type_hint(socket2::Type::DGRAM)
-                .build();
-            Client::new(&config)
-                .inspect_err(|error| tracing::info!(%error, ?kind, "ICMP is not available"))
-                .ok()
-        };
+        crate::icmp::open();
         Self {
-            v4: client(ICMP::V4),
-            v6: client(ICMP::V6),
+            v4: crate::icmp::endpoint(IpAddr::V4(Ipv4Addr::UNSPECIFIED)).is_some(),
         }
     }
 
     /// Whether IPv4 pings can be sent; IPv6 ones fall back to TCP knocks on their own.
     pub fn is_available(&self) -> bool {
-        self.v4.is_some()
+        self.v4
     }
 
     /// Sends `count` pings one after another, each waiting up to `timeout`. `None` when ICMP is
     /// unavailable.
     pub async fn ping(&self, ip: IpAddr, count: u8, timeout: Duration) -> Option<Ping> {
-        let client = match ip {
-            IpAddr::V4(_) => self.v4.as_ref()?,
-            IpAddr::V6(_) => self.v6.as_ref()?,
-        };
-        let identifier = PingIdentifier(IDENTIFIER.fetch_add(1, Ordering::Relaxed));
-        let mut pinger = client.pinger(ip, identifier).await;
-        pinger.timeout(timeout);
-        if let IpAddr::V6(address) = ip {
-            pinger.scope_id(crate::scope::of(address));
-        }
+        let endpoint = crate::icmp::endpoint(ip)?;
         let mut times = Vec::new();
         let mut ttl = None;
-        for sequence in 0..count {
-            if let Ok((packet, rtt)) = pinger
-                .ping(PingSequence(u16::from(sequence)), &[0; 16])
-                .await
-            {
-                if let surge_ping::IcmpPacket::V4(packet) = packet {
-                    ttl = ttl.or(packet.get_ttl());
-                }
-                times.push(rtt.as_secs_f32() * 1000.0);
+        for _ in 0..count {
+            if let Some(echo) = endpoint.echo(ip, timeout).await {
+                ttl = ttl.or(echo.ttl);
+                times.push(echo.rtt.as_secs_f32() * 1000.0);
             }
         }
         Some(stats(count, &times, ttl))

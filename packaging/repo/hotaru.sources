@@ -1,0 +1,7 @@
+# Updates for Hotaru, from https://github.com/samuelba/hotaru. Installed by the hotaru package; to
+# stop them, set Enabled: no rather than deleting this file.
+Types: deb
+URIs: https://samuelba.dev/hotaru/deb
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/hotaru.asc

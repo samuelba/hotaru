@@ -4,13 +4,15 @@
 use hotaru_update::{self as release, InstallKind};
 
 pub fn run() -> anyhow::Result<()> {
-    anyhow::ensure!(
-        matches!(
-            release::install_kind(crate::desktop::launch::exe().ok().as_deref()),
-            InstallKind::Script { .. }
+    match release::install_kind(crate::desktop::launch::exe().ok().as_deref()) {
+        InstallKind::Script { .. } => {}
+        InstallKind::Repository { command } => {
+            anyhow::bail!("Hotaru came from its package; update it with: {command}")
+        }
+        InstallKind::Other => anyhow::bail!(
+            "Hotaru was not installed with the install script; update it the way it was installed"
         ),
-        "Hotaru was not installed with the install script; update it the way it was installed"
-    );
+    }
     let Some(latest) = release::check_blocking()? else {
         println!("Hotaru {} is the latest version.", release::CURRENT_VERSION);
         return Ok(());

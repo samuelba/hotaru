@@ -1,10 +1,14 @@
 //! Looking for a newer release once a day, and installing it when Hotaru was installed by the
 //! install script.
 
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
+use hotaru_ui::Palette;
+use hotaru_ui::icon::Icon;
+use hotaru_ui::widget::primary_button;
 use hotaru_update::{self as release, InstallKind, Release};
-use iced::Task;
+use iced::{Element, Task};
 
 use crate::desktop::{launch, open};
 use crate::storage::{paths, store, updates};
@@ -41,6 +45,40 @@ pub enum State {
     Installing(Release),
     Installed(Release),
     Failed(String),
+}
+
+/// How a newer release gets in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// Hotaru replaces itself, as the install script would.
+    Install,
+    /// The package manager updates it, with this command.
+    PackageManager(&'static str),
+    /// Only the release page helps.
+    Download,
+}
+
+static WAY: LazyLock<Way> =
+    LazyLock::new(
+        || match release::install_kind(launch::exe().ok().as_deref()) {
+            InstallKind::Script { .. } => Way::Install,
+            InstallKind::Repository { command } => Way::PackageManager(command),
+            InstallKind::Other => Way::Download,
+        },
+    );
+
+/// The button that brings a newer release in: it installs it, copies the package manager's
+/// command, or opens the release page.
+pub fn update_button(palette: Palette) -> Element<'static, super::Message> {
+    let (label, message) = match *WAY {
+        Way::Install => ("Update", super::Message::Release(Event::Install)),
+        Way::PackageManager(command) => (
+            "Copy the update command",
+            super::Message::Copy(command.to_owned()),
+        ),
+        Way::Download => ("Download", super::Message::Release(Event::Install)),
+    };
+    primary_button(Icon::Export, label, palette, message)
 }
 
 #[derive(Debug, Default)]
@@ -91,9 +129,13 @@ impl Updates {
                     return Task::none();
                 };
                 let found = found.clone();
-                if !Self::can_install() {
-                    let _ = open::url(&found.url);
-                    return Task::none();
+                match *WAY {
+                    Way::Install => {}
+                    Way::Download => {
+                        let _ = open::url(&found.url);
+                        return Task::none();
+                    }
+                    Way::PackageManager(_) => return Task::none(),
                 }
                 self.state = State::Installing(found.clone());
                 Task::perform(release::install(found.version), |installed| {
@@ -134,21 +176,19 @@ impl Updates {
         }
     }
 
-    /// Whether Hotaru can replace itself, rather than send the user to the release page.
-    pub fn can_install() -> bool {
-        matches!(
-            release::install_kind(launch::exe().ok().as_deref()),
-            InstallKind::Script { .. }
-        )
-    }
-
     /// One line for the about card.
     pub fn status(&self) -> String {
         match &self.state {
             State::Quiet => format!("Version {}", release::CURRENT_VERSION),
             State::Checking => "Looking for updates…".to_owned(),
             State::UpToDate => format!("Hotaru {} is up to date", release::CURRENT_VERSION),
-            State::Available(found) => format!("Hotaru {} is available", found.version),
+            State::Available(found) => match *WAY {
+                Way::PackageManager(_) => format!(
+                    "Hotaru {} is available from your package manager",
+                    found.version
+                ),
+                _ => format!("Hotaru {} is available", found.version),
+            },
             State::Installing(found) => format!("Installing Hotaru {}…", found.version),
             State::Installed(found) => {
                 format!("Hotaru {} is installed: restart to use it", found.version)
