@@ -86,6 +86,7 @@ pub enum Message {
     Stop,
     /// An event of the scan with this generation; events of earlier scans are dropped.
     Scanned(u64, ScanEvent),
+    /// Selects the host, or deselects it when it already is.
     Select(IpAddr),
     Deselect,
     SortBy(SortKey),
@@ -317,7 +318,7 @@ impl App {
                     self.finished();
                 }
             }
-            Message::Select(ip) => self.select(Some(ip)),
+            Message::Select(ip) => self.select((self.selected != Some(ip)).then_some(ip)),
             Message::Deselect => self.select(None),
             Message::SortBy(key) => self.sort = self.sort.by(key),
             Message::Scrolled(viewport) => {
@@ -814,4 +815,22 @@ async fn ping_once(ip: IpAddr) -> Option<f32> {
     let pinger = hotaru_scan::probe::Pinger::new();
     let ping = pinger.ping(ip, 1, Duration::from_secs(1)).await?;
     (ping.received > 0).then_some(ping.rtt_ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clicking_the_selected_host_again_closes_its_details() {
+        let (mut app, _) = App::new();
+        let first = IpAddr::from([192, 168, 1, 1]);
+        let second = IpAddr::from([192, 168, 1, 2]);
+        let _ = app.update(Message::Select(first));
+        assert_eq!(app.selected, Some(first));
+        let _ = app.update(Message::Select(second));
+        assert_eq!(app.selected, Some(second));
+        let _ = app.update(Message::Select(second));
+        assert_eq!(app.selected, None);
+    }
 }
