@@ -290,6 +290,17 @@ mod tests {
     }
 
     #[test]
+    fn opening_the_shown_scan_again_goes_back() {
+        let (mut app, _) = App::new();
+        app.history = vec![scan(1, &[1, 2]), scan(2, &[1, 3])];
+
+        let _ = app.update(Message::ShowPast(1));
+        let _ = app.update(Message::CompareWith(0));
+        let _ = app.update(Message::ShowPast(1));
+        assert_eq!(compared(&app), (None, None));
+    }
+
+    #[test]
     fn only_scans_of_the_same_targets_are_compared() {
         let (mut app, _) = App::new();
         let office = Snapshot {

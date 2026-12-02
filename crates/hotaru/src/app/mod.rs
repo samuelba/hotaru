@@ -97,6 +97,7 @@ pub enum Message {
     UseNetwork(usize),
     UseRange(usize),
     RemoveRange(String),
+    /// Shows this past scan, or goes back when it already is on screen.
     ShowPast(usize),
     /// Compare the past scan on screen with this one of the history, or stop if it already is.
     CompareWith(usize),
@@ -349,6 +350,10 @@ impl App {
                 self.persist_ranges();
             }
             Message::ShowPast(index) => {
+                let taken = self.history.get(index).map(|snapshot| snapshot.taken);
+                if taken.is_some() && taken == self.results.past {
+                    return self.update(Message::BackToLive);
+                }
                 if let Some(snapshot) = self.history.get(index).cloned() {
                     self.stop();
                     self.select(None);
