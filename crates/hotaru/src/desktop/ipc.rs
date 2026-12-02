@@ -13,7 +13,8 @@ pub const OBJECT_PATH: &str = "/dev/samuelba/Hotaru";
 /// What another Hotaru asks the running one to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    Present,
+    /// Bring the window to the front, with the activation token of the launch if it had one.
+    Present(Option<String>),
     /// Scan these targets.
     Scan(String),
 }
@@ -33,9 +34,10 @@ impl Service {
 
 #[interface(name = "dev.samuelba.Hotaru")]
 impl Service {
-    /// Brings the window to the front.
-    fn present(&self) -> fdo::Result<()> {
-        self.send(Request::Present)
+    /// Brings the window to the front. `token` is an XDG activation token, or empty.
+    fn present(&self, token: &str) -> fdo::Result<()> {
+        let token = (!token.is_empty()).then(|| token.to_owned());
+        self.send(Request::Present(token))
     }
 
     /// Scans `targets`, such as `192.168.1.0/24`.
@@ -53,13 +55,13 @@ impl Service {
     default_path = "/dev/samuelba/Hotaru"
 )]
 trait Hotaru {
-    fn present(&self) -> zbus::Result<()>;
+    fn present(&self, token: &str) -> zbus::Result<()>;
     fn scan(&self, targets: &str) -> zbus::Result<()>;
 }
 
-/// Hands `targets` (or nothing, to just raise the window) to a running Hotaru. True when one
-/// took it.
-pub async fn hand_over(targets: Option<&str>) -> bool {
+/// Hands `targets` (or nothing, to just raise the window with the activation `token`) to a
+/// running Hotaru. True when one took it.
+pub async fn hand_over(targets: Option<&str>, token: Option<&str>) -> bool {
     let attempt = async {
         let connection = portal::session().await?;
         if !portal::has_owner(&connection, BUS_NAME).await? {
@@ -68,7 +70,7 @@ pub async fn hand_over(targets: Option<&str>) -> bool {
         let running = HotaruProxy::new(&connection).await?;
         match targets {
             Some(targets) => running.scan(targets).await?,
-            None => running.present().await?,
+            None => running.present(token.unwrap_or_default()).await?,
         }
         Ok(true)
     };
@@ -111,10 +113,15 @@ mod tests {
     fn requests_pass_through_and_empty_scans_are_refused() {
         let (sender, mut receiver) = unbounded();
         let service = Service { requests: sender };
-        assert!(service.present().is_ok());
+        assert!(service.present("").is_ok());
+        assert!(service.present("launch-token").is_ok());
         assert!(service.scan(" ").is_err());
         assert!(service.scan("10.0.0.0/24").is_ok());
-        assert_eq!(receiver.try_recv().ok(), Some(Request::Present));
+        assert_eq!(receiver.try_recv().ok(), Some(Request::Present(None)));
+        assert_eq!(
+            receiver.try_recv().ok(),
+            Some(Request::Present(Some("launch-token".to_owned())))
+        );
         assert_eq!(
             receiver.try_recv().ok(),
             Some(Request::Scan("10.0.0.0/24".to_owned()))
