@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
+caps = "0.5"
 clap.workspace = true
 directories.workspace = true
 futures.workspace = true
@@ -21,6 +22,7 @@ iced.workspace = true
 indexmap.workspace = true
 jiff.workspace = true
 ron = "0.12"
+rustix = { version = "1", features = ["process", "thread"] }
 semver = "1"
 serde.workspace = true
 serde_json.workspace = true

@@ -6,6 +6,7 @@ pub mod engine;
 pub mod export;
 pub mod history;
 pub mod host;
+pub mod icmp;
 pub mod interfaces;
 pub mod neighbours;
 pub mod oui;

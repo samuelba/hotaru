@@ -1,6 +1,7 @@
 mod app;
 mod cli;
 mod desktop;
+mod privileges;
 mod runtime;
 mod storage;
 mod update;
@@ -16,6 +17,10 @@ fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
+    if privileges::is_helper() {
+        return privileges::serve_pings();
+    }
+    privileges::drop_for_main()?;
     match Cli::parse().command {
         None => open(),
         Some(Command::Scan(args)) => cli::scan::run(&args),
