@@ -33,8 +33,14 @@ When `minisign` or `rsign` is installed, the script checks the release's signatu
 installing anything.
 
 Hotaru needs no root. It pings over the unprivileged ICMP socket Linux offers to the groups in
-`net.ipv4.ping_group_range`, which Fedora, Ubuntu and most other distributions allow for everyone.
-Where pings are not allowed, it knocks on common TCP ports instead and says so.
+`net.ipv4.ping_group_range`, which Fedora and Arch open to everyone. Others, Ubuntu among them,
+leave it closed and give `/usr/bin/ping` a capability instead. Where pings are not allowed, Hotaru
+knocks on TCP and UDP ports and reads the ARP table instead, and says so. To allow pings:
+
+```sh
+echo 'net.ipv4.ping_group_range = 0 2147483647' | sudo tee /etc/sysctl.d/60-ping-group.conf
+sudo sysctl --system
+```
 
 ### Updates
 
@@ -47,7 +53,7 @@ the release key, then **Restart**. **About Hotaru** checks on request. Turn the 
 
 | | |
 |---|---|
-| **Who is there** | Pings and TCP knocks across addresses, ranges (`10.0.0.1-50`), subnets (`192.168.1.0/24`) and host names, many at once. A host that answers ARP but ignores both still shows up. |
+| **Who is there** | Pings and TCP and UDP knocks across addresses, ranges (`10.0.0.1-50`), subnets (`192.168.1.0/24`) and host names, many at once. A host that answers ARP but ignores both still shows up. |
 | **IPv6** | IPv4 and IPv6 mix freely in the targets: `2001:db8::20`, `2001:db8::1-2001:db8::ff`, `2001:db8::/120`, or a link-local address on an interface such as `fe80::1%eth0`. A /64 is far too large to sweep, so scanning a local network also asks all its IPv6 devices to answer at once, and joins their addresses to the device's row by its hardware address. Devices seen only over IPv6 get a row of their own. |
 | **Names** | Reverse DNS, mDNS/Bonjour (“Living Room TV”), UPnP descriptions and NetBIOS names. |
 | **Vendors and types** | The maker from the hardware address (IEEE registry, bundled), and a guess at what the device is: router, printer, NAS, TV, speaker, camera, phone, computer, smart home. |

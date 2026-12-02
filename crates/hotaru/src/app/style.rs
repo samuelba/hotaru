@@ -88,6 +88,20 @@ pub fn banner(palette: Palette, tone: Color) -> impl Fn(&Theme) -> container::St
     }
 }
 
+/// A block of commands to copy into a terminal.
+pub fn code(palette: Palette) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        text_color: Some(palette.text),
+        background: Some(Background::Color(palette.surface[0])),
+        border: Border {
+            color: palette.border,
+            width: 1.0,
+            radius: radius::CONTROL.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
 /// A row of the results table.
 pub fn row(
     palette: Palette,

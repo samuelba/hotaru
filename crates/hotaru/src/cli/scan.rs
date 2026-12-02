@@ -114,7 +114,9 @@ async fn scan(spec: ScanSpec, progress: bool) -> anyhow::Result<IndexMap<std::ne
                     .apply(patch);
             }
             ScanEvent::Warning(Warning::IcmpUnavailable) => eprintln!(
-                "\rPings are not allowed for this user (net.ipv4.ping_group_range); using TCP knocks."
+                "\rPings are not allowed for this user (net.ipv4.ping_group_range); using TCP and \
+                 UDP knocks and ARP. To allow pings:\n{}",
+                hotaru_scan::probe::ALLOW_PINGS
             ),
             ScanEvent::Warning(Warning::Unresolved(name)) => {
                 eprintln!("\rCannot find {name}.");

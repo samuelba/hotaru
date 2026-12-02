@@ -274,6 +274,20 @@ fn the_scan_options_draw_in_both_schemes() {
 }
 
 #[test]
+fn the_ping_warning_draws_closed_and_open() {
+    let mut app = demo(Palette::DARK);
+    app.selected = None;
+    app.results.icmp_unavailable = true;
+    render(&app, "ping-warning");
+    let _ = app.update(super::Message::TogglePingFix);
+    assert!(app.ping_fix);
+    render(&app, "ping-fix-dark");
+    app.palette = Palette::LIGHT;
+    app.theme = style::theme(Palette::LIGHT);
+    render(&app, "ping-fix-light");
+}
+
+#[test]
 fn every_card_draws() {
     let mut app = demo(Palette::DARK);
     app.selected = None;
