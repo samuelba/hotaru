@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.0](https://github.com/samuelba/hotaru/compare/v0.2.2...v0.3.0) (2026-12-02)
+
+
+### Features
+
+* deb and rpm packages with apt and dnf repositories, pinging through a helper ([3c6314a](https://github.com/samuelba/hotaru/commit/3c6314a5f79b08b6f7091699f31b2cfe2fd1ddd3))
+* **packaging:** add deb and rpm packages with apt and dnf repositories ([8ce9052](https://github.com/samuelba/hotaru/commit/8ce9052d16003e7bfd355af944d6f650ffa1b881))
+* **scan:** ping through a helper process and give up all capabilities ([adaaeed](https://github.com/samuelba/hotaru/commit/adaaeed812169cc2f84037fedd3eff69eaccc09d))
+* **update:** leave updates of the deb and rpm to apt and dnf ([8eccd46](https://github.com/samuelba/hotaru/commit/8eccd460c944412186aeac69c263348b3068a589))
+
 ## [0.2.2](https://github.com/samuelba/hotaru/compare/v0.2.1...v0.2.2) (2026-12-02)
 
 
