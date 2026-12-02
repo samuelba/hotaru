@@ -86,6 +86,7 @@ pub enum Message {
     Stop,
     /// An event of the scan with this generation; events of earlier scans are dropped.
     Scanned(u64, ScanEvent),
+    /// Selects the host, or deselects it when it already is.
     Select(IpAddr),
     Deselect,
     SortBy(SortKey),
@@ -101,6 +102,8 @@ pub enum Message {
     CompareWith(usize),
     ClearHistory,
     BackToLive,
+    /// Scan the targets of the past scan on screen again.
+    ScanAgain,
     RangeNameEdited(String),
     SaveRange,
     LabelEdited(String),
@@ -283,10 +286,7 @@ impl App {
     #[allow(clippy::too_many_lines)]
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::TargetsEdited(text) => {
-                self.parsed = parse(&text);
-                self.targets = text;
-            }
+            Message::TargetsEdited(text) => self.set_targets(text),
             Message::PortsMenu(open) => self.ports_menu = open,
             Message::PortsPicked(ports) => {
                 self.ports_menu = false;
@@ -317,7 +317,7 @@ impl App {
                     self.finished();
                 }
             }
-            Message::Select(ip) => self.select(Some(ip)),
+            Message::Select(ip) => self.select((self.selected != Some(ip)).then_some(ip)),
             Message::Deselect => self.select(None),
             Message::SortBy(key) => self.sort = self.sort.by(key),
             Message::Scrolled(viewport) => {
@@ -368,6 +368,12 @@ impl App {
             Message::BackToLive => {
                 self.select(None);
                 self.results = Results::default();
+            }
+            Message::ScanAgain => {
+                if self.results.past.is_some() {
+                    self.set_targets(self.results.targets.clone());
+                    return self.scan(false);
+                }
             }
             Message::RangeNameEdited(name) => self.range_name = name,
             Message::SaveRange => self.save_range(),
@@ -451,8 +457,7 @@ impl App {
                 return window::latest().and_then(window::gain_focus);
             }
             Message::Ipc(Request::Scan(targets)) => {
-                self.parsed = parse(&targets);
-                self.targets = targets;
+                self.set_targets(targets);
                 return Task::batch([
                     window::latest().and_then(window::gain_focus),
                     self.scan(false),
@@ -481,6 +486,11 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    fn set_targets(&mut self, text: String) {
+        self.parsed = parse(&text);
+        self.targets = text;
     }
 
     fn scan(&mut self, confirmed: bool) -> Task<Message> {
@@ -814,4 +824,41 @@ async fn ping_once(ip: IpAddr) -> Option<f32> {
     let pinger = hotaru_scan::probe::Pinger::new();
     let ping = pinger.ping(ip, 1, Duration::from_secs(1)).await?;
     (ping.received > 0).then_some(ping.rtt_ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clicking_the_selected_host_again_closes_its_details() {
+        let (mut app, _) = App::new();
+        let first = IpAddr::from([192, 168, 1, 1]);
+        let second = IpAddr::from([192, 168, 1, 2]);
+        let _ = app.update(Message::Select(first));
+        assert_eq!(app.selected, Some(first));
+        let _ = app.update(Message::Select(second));
+        assert_eq!(app.selected, Some(second));
+        let _ = app.update(Message::Select(second));
+        assert_eq!(app.selected, None);
+    }
+
+    #[test]
+    fn a_past_scan_can_be_scanned_again() {
+        let (mut app, _) = App::new();
+        app.history = vec![Snapshot {
+            targets: "192.168.1.0/24".to_owned(),
+            ports: "common".to_owned(),
+            taken: 1,
+            hosts: Vec::new(),
+        }];
+        let _ = app.update(Message::TargetsEdited("10.0.0.1".to_owned()));
+        let _ = app.update(Message::ShowPast(0));
+        let _ = app.update(Message::ScanAgain);
+        assert_eq!(app.targets, "192.168.1.0/24");
+        assert!(app.parsed.is_ok());
+        assert!(app.results.running);
+        assert_eq!(app.results.past, None);
+        assert_eq!(app.results.targets, "192.168.1.0/24");
+    }
 }

@@ -8,7 +8,7 @@ use hotaru_ui::widget::primary_button;
 use hotaru_ui::{GLOW, Palette, radius, space};
 use iced::widget::space as spacer;
 use iced::widget::{button, center, column, container, row, scrollable, svg, text, tooltip};
-use iced::{Alignment, Background, Border, Color, Element, Length};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use super::scan::SortKey;
 use super::{App, Message, style};
@@ -24,6 +24,7 @@ const ADDRESS: f32 = 124.0;
 /// Per character of an IPv6 address, in the monospaced font.
 const ADDRESS_CHAR: f32 = 8.3;
 const IPV6_BADGE: f32 = 44.0;
+const SCROLLBAR: f32 = 10.0;
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let palette = app.palette;
@@ -41,13 +42,24 @@ pub fn view(app: &App) -> Element<'_, Message> {
             }
         }
         list = list.push(spacer().height(gap(rows.len() - last)));
-        scrollable(list.padding([0.0, space::XS]))
+        scrollable(list.padding([0.0, space::S]))
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(SCROLLBAR)
+                    .scroller_width(SCROLLBAR)
+                    .spacing(0.0),
+            ))
             .on_scroll(Message::Scrolled)
             .height(Length::Fill)
             .into()
     };
-    container(column![header(app, address), body].spacing(space::XS))
-        .padding(space::XS)
+    let gutter = if overflows(rows.len(), app.scroll.1) {
+        SCROLLBAR
+    } else {
+        0.0
+    };
+    container(column![header(app, address, gutter), body].spacing(space::XS))
+        .padding([space::XS, 0.0])
         .width(Length::Fill)
         .height(Length::Fill)
         .style(style::panel(palette))
@@ -75,6 +87,11 @@ fn gap(rows: usize) -> f32 {
     rows as f32 * ROW
 }
 
+/// Whether the rows are taller than the viewport, so the scrollbar takes its place beside them.
+fn overflows(count: usize, height: f32) -> bool {
+    gap(count) > height
+}
+
 /// The address column grows only for the IPv6 addresses and badges it shows.
 #[allow(clippy::cast_precision_loss)]
 fn address_width(app: &App, rows: &[std::net::IpAddr]) -> f32 {
@@ -88,7 +105,8 @@ fn address_width(app: &App, rows: &[std::net::IpAddr]) -> f32 {
         .fold(ADDRESS, f32::max)
 }
 
-fn header(app: &App, address: f32) -> Element<'_, Message> {
+/// The column titles, with room on the right for the scrollbar when the rows have one.
+fn header(app: &App, address: f32, gutter: f32) -> Element<'_, Message> {
     let palette = app.palette;
     let sortable = |label: &'static str, key: Option<SortKey>, width: Length| {
         let mut content = row![text(label).size(12).wrapping(text::Wrapping::None)]
@@ -132,7 +150,11 @@ fn header(app: &App, address: f32) -> Element<'_, Message> {
         ));
     }
     container(cells)
-        .padding([0.0, space::S + space::XS])
+        .padding(Padding {
+            left: space::S * 2.0,
+            right: space::S * 2.0 + gutter,
+            ..Padding::ZERO
+        })
         .width(Length::Fill)
         .into()
 }
@@ -408,12 +430,12 @@ fn ping_color(palette: Palette, host: &Host) -> Color {
     }
 }
 
-/// The first few open ports, and how many more there are.
-fn shown_ports(host: &Host) -> (Vec<u16>, usize) {
+/// The first few open ports, and the rest.
+fn shown_ports(host: &Host) -> (Vec<u16>, Vec<u16>) {
     const SHOWN: usize = 5;
     (
         host.open_ports().take(SHOWN).collect(),
-        host.open.len().saturating_sub(SHOWN),
+        host.open_ports().skip(SHOWN).collect(),
     )
 }
 
@@ -437,7 +459,7 @@ fn ports_cell<'a>(
             .wrapping(text::Wrapping::None)
             .into()
     };
-    let (shown, more) = shown_ports(host);
+    let (shown, hidden) = shown_ports(host);
     let mut ports: Vec<Element<'a, Message>> = shown
         .into_iter()
         .map(|number| {
@@ -449,10 +471,30 @@ fn ports_cell<'a>(
             port(number.to_string(), color)
         })
         .collect();
-    if more > 0 {
-        ports.push(port(format!("+{more}"), tone));
+    if !hidden.is_empty() {
+        let tone = if hidden.iter().any(|number| opened.contains(number)) {
+            palette.success
+        } else {
+            palette.muted
+        };
+        let list = hidden
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        ports.push(
+            tooltip(
+                style::badge(format!("+{} more", hidden.len()), tone),
+                container(text(list).size(12).font(style::MONO))
+                    .padding([space::XS, space::S])
+                    .max_width(220)
+                    .style(style::card(palette)),
+                tooltip::Position::Bottom,
+            )
+            .into(),
+        );
     }
-    container(row(ports).spacing(space::S))
+    container(row(ports).spacing(space::S).align_y(Alignment::Center))
         .width(width)
         .clip(true)
         .into()
@@ -521,13 +563,23 @@ mod tests {
     }
 
     #[test]
+    fn the_header_leaves_room_only_for_a_scrollbar_that_is_shown() {
+        assert!(!overflows(10, 340.0));
+        assert!(overflows(11, 340.0));
+        assert!(!overflows(0, 0.0));
+    }
+
+    #[test]
     fn long_port_lists_are_cut() {
         let mut host = Host::new(Ipv4Addr::LOCALHOST);
         host.apply(hotaru_scan::HostPatch::Ports {
             open: vec![21, 22, 80, 139, 443, 445, 5000],
             filtered: vec![],
         });
-        assert_eq!(shown_ports(&host), (vec![21, 22, 80, 139, 443], 2));
+        assert_eq!(
+            shown_ports(&host),
+            (vec![21, 22, 80, 139, 443], vec![445, 5000])
+        );
     }
 
     #[test]
