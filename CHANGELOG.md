@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2](https://github.com/samuelba/hotaru/compare/v0.2.1...v0.2.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **scan:** knock on a UDP port and show how to allow pings ([f56c8e3](https://github.com/samuelba/hotaru/commit/f56c8e318ab4af4710cb783069eb361d5098581b))
+* **scan:** knock on a UDP port and show how to allow pings ([55d80b4](https://github.com/samuelba/hotaru/commit/55d80b4e74e95a3cd0a1d8dea22f40f4959be0dd))
+
 ## [0.2.1](https://github.com/samuelba/hotaru/compare/v0.2.0...v0.2.1) (2026-12-02)
 
 
