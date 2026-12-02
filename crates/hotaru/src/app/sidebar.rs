@@ -9,7 +9,7 @@ use iced::{Alignment, Background, Border, Element, Length};
 
 use super::{App, Message, style, view};
 
-const WIDTH: f32 = 220.0;
+const WIDTH: f32 = 250.0;
 const PAST_SCANS: usize = 15;
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -74,11 +74,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
         list = list.push(hint(palette, "Finished scans are kept here to compare."));
     }
 
-    container(scrollable(list.padding(space::S)).height(Length::Fill))
-        .width(WIDTH)
-        .height(Length::Fill)
-        .style(style::panel(palette))
-        .into()
+    container(
+        scrollable(list.padding(space::S))
+            .spacing(0.0)
+            .height(Length::Fill),
+    )
+    .width(WIDTH)
+    .height(Length::Fill)
+    .style(style::panel(palette))
+    .into()
 }
 
 fn section(palette: Palette, title: &str) -> Element<'_, Message> {
