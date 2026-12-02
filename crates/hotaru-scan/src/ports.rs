@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::io::ErrorKind;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::IpAddr;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -289,8 +289,8 @@ pub enum PortState {
 }
 
 /// Tries one port.
-pub async fn probe(ip: Ipv4Addr, port: u16, timeout: Duration) -> PortState {
-    let address = SocketAddr::from((ip, port));
+pub async fn probe(ip: IpAddr, port: u16, timeout: Duration) -> PortState {
+    let address = crate::scope::socket(ip, port);
     match tokio::time::timeout(timeout, TcpStream::connect(address)).await {
         Ok(Ok(_)) => PortState::Open,
         Ok(Err(error)) => match error.kind() {
@@ -308,7 +308,7 @@ const PER_HOST: usize = 12;
 /// Tries every port in `ports`, at most as many at once as `sockets` allows across the whole
 /// scan. Returns the open and the filtered ports.
 pub async fn scan(
-    ip: Ipv4Addr,
+    ip: IpAddr,
     ports: &PortSet,
     timeout: Duration,
     sockets: &Semaphore,
@@ -401,7 +401,7 @@ mod tests {
             let spare = TcpListener::bind("127.0.0.1:0").await.unwrap();
             spare.local_addr().unwrap().port()
         };
-        let ip = Ipv4Addr::LOCALHOST;
+        let ip = IpAddr::from([127, 0, 0, 1]);
         let timeout = Duration::from_secs(2);
         assert_eq!(probe(ip, open, timeout).await, PortState::Open);
         assert_eq!(probe(ip, closed, timeout).await, PortState::Closed);
@@ -410,6 +410,19 @@ mod tests {
             scan(ip, &PortSet::from(&[open, closed][..]), timeout, &sockets).await;
         assert_eq!(found, [open]);
         assert!(filtered.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ipv6_ports_are_probed() {
+        let Ok(listener) = TcpListener::bind("[::1]:0").await else {
+            return;
+        };
+        let open = listener.local_addr().unwrap().port();
+        let ip = IpAddr::V6(std::net::Ipv6Addr::LOCALHOST);
+        assert_eq!(
+            probe(ip, open, Duration::from_secs(2)).await,
+            PortState::Open
+        );
     }
 
     proptest! {

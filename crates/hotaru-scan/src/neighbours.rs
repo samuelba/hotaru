@@ -1,12 +1,14 @@
-//! The kernel's neighbour (ARP) table, read over netlink. Its entries outlive the hosts they
-//! describe, so only an entry the kernel confirmed recently tells that a host is there.
+//! The kernel's neighbour tables (ARP for IPv4, NDP for IPv6), read over netlink. Their entries
+//! outlive the hosts they describe, so only an entry the kernel confirmed recently tells that a
+//! host is there.
 
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
+use std::time::Duration;
 
 use netlink_packet_core::{NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload};
 use netlink_packet_route::neighbour::{
-    NeighbourAddress, NeighbourAttribute, NeighbourMessage, NeighbourState,
+    NeighbourAddress, NeighbourAttribute, NeighbourCacheInfo, NeighbourMessage, NeighbourState,
 };
 use netlink_packet_route::{AddressFamily, RouteNetlinkMessage};
 use netlink_sys::{Socket, SocketAddr, protocols::NETLINK_ROUTE};
@@ -26,24 +28,36 @@ pub enum Arp {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Neighbour {
-    pub ip: Ipv4Addr,
+    pub ip: IpAddr,
     pub mac: Mac,
     pub arp: Arp,
+    /// The index of the interface the entry belongs to.
+    pub interface: u32,
+    /// How long ago the kernel last heard from the host or changed the entry.
+    pub quiet_for: Option<Duration>,
 }
 
-/// The IPv4 entries the kernel holds, or none when it cannot be asked.
+/// The kernel counts the ages of entries in these ticks a second (`USER_HZ`).
+const TICKS: u32 = 100;
+
+/// The IPv4 and IPv6 entries the kernel holds, or none when it cannot be asked.
 pub fn table() -> Vec<Neighbour> {
-    match dump() {
+    let entries: Vec<Neighbour> = match dump() {
         Ok(messages) => messages.iter().filter_map(neighbour).collect(),
         Err(error) => {
             tracing::debug!(%error, "cannot read the neighbour table");
-            Vec::new()
+            return Vec::new();
         }
-    }
+    };
+    crate::scope::remember_all(entries.iter().filter_map(|entry| match entry.ip {
+        IpAddr::V6(address) => Some((address, entry.interface)),
+        IpAddr::V4(_) => None,
+    }));
+    entries
 }
 
 /// The most telling entry for `ip`; a host can have one per interface.
-pub fn lookup(table: &[Neighbour], ip: Ipv4Addr) -> Option<Neighbour> {
+pub fn lookup(table: &[Neighbour], ip: IpAddr) -> Option<Neighbour> {
     table
         .iter()
         .filter(|entry| entry.ip == ip)
@@ -54,12 +68,19 @@ pub fn lookup(table: &[Neighbour], ip: Ipv4Addr) -> Option<Neighbour> {
 fn neighbour(message: &NeighbourMessage) -> Option<Neighbour> {
     let mut ip = None;
     let mut mac = None;
+    let mut quiet_for = None;
     for attribute in &message.attributes {
         match attribute {
-            NeighbourAttribute::Destination(NeighbourAddress::Inet(address)) => ip = Some(*address),
+            NeighbourAttribute::Destination(NeighbourAddress::Inet(address)) => {
+                ip = Some(IpAddr::V4(*address));
+            }
+            NeighbourAttribute::Destination(NeighbourAddress::Inet6(address)) => {
+                ip = Some(IpAddr::V6(*address));
+            }
             NeighbourAttribute::LinkLayerAddress(bytes) => {
                 mac = <[u8; 6]>::try_from(bytes.as_slice()).ok().map(Mac);
             }
+            NeighbourAttribute::CacheInfo(info) => quiet_for = Some(quiet(info)),
             _ => {}
         }
     }
@@ -69,15 +90,27 @@ fn neighbour(message: &NeighbourMessage) -> Option<Neighbour> {
         _ => Arp::Silent,
     };
     let mac = mac.filter(|mac| !mac.is_zero())?;
-    Some(Neighbour { ip: ip?, mac, arp })
+    Some(Neighbour {
+        ip: ip?,
+        mac,
+        arp,
+        interface: message.header.ifindex,
+        quiet_for,
+    })
 }
 
+fn quiet(info: &NeighbourCacheInfo) -> Duration {
+    let ticks = info.confirmed.min(info.updated);
+    Duration::from_millis(u64::from(ticks) * 1000 / u64::from(TICKS))
+}
+
+/// Both tables at once: an unspecified family asks for every family.
 fn dump() -> io::Result<Vec<NeighbourMessage>> {
     let mut socket = Socket::new(NETLINK_ROUTE)?;
     socket.bind_auto()?;
     socket.connect(&SocketAddr::new(0, 0))?;
     let mut request = NeighbourMessage::default();
-    request.header.family = AddressFamily::Inet;
+    request.header.family = AddressFamily::Unspec;
     let mut message = NetlinkMessage::from(RouteNetlinkMessage::GetNeighbour(request));
     message.header.flags = NLM_F_REQUEST | NLM_F_DUMP;
     message.finalize();
@@ -126,19 +159,32 @@ fn read_datagram(mut datagram: &[u8], entries: &mut Vec<NeighbourMessage>) -> io
 
 #[cfg(test)]
 mod tests {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
     use netlink_packet_core::{DoneMessage, NetlinkHeader};
 
     use super::*;
 
     fn message(ip: [u8; 4], mac: Option<[u8; 6]>, state: NeighbourState) -> NeighbourMessage {
+        message_for(IpAddr::from(ip), mac, state)
+    }
+
+    fn message_for(ip: IpAddr, mac: Option<[u8; 6]>, state: NeighbourState) -> NeighbourMessage {
         let mut message = NeighbourMessage::default();
-        message.header.family = AddressFamily::Inet;
         message.header.state = state;
+        let destination = match ip {
+            IpAddr::V4(address) => {
+                message.header.family = AddressFamily::Inet;
+                NeighbourAddress::Inet(address)
+            }
+            IpAddr::V6(address) => {
+                message.header.family = AddressFamily::Inet6;
+                NeighbourAddress::Inet6(address)
+            }
+        };
         message
             .attributes
-            .push(NeighbourAttribute::Destination(NeighbourAddress::Inet(
-                Ipv4Addr::from(ip),
-            )));
+            .push(NeighbourAttribute::Destination(destination));
         if let Some(mac) = mac {
             message
                 .attributes
@@ -147,11 +193,21 @@ mod tests {
         message
     }
 
+    fn cache_info(confirmed: u32, used: u32, updated: u32) -> NeighbourCacheInfo {
+        let bytes: Vec<u8> = [confirmed, used, updated, 1]
+            .iter()
+            .flat_map(|value| value.to_ne_bytes())
+            .collect();
+        NeighbourCacheInfo::parse(&bytes).unwrap()
+    }
+
     fn entry(last: u8, arp: Arp) -> Neighbour {
         Neighbour {
-            ip: Ipv4Addr::new(10, 0, 0, last),
+            ip: Ipv4Addr::new(10, 0, 0, last).into(),
             mac: Mac([0, 0, 0, 0, 0, last]),
             arp,
+            interface: 2,
+            quiet_for: None,
         }
     }
 
@@ -196,10 +252,30 @@ mod tests {
             entry(2, Arp::Silent),
         ];
         assert_eq!(
-            lookup(&table, Ipv4Addr::new(10, 0, 0, 1)).map(|entry| entry.arp),
+            lookup(&table, Ipv4Addr::new(10, 0, 0, 1).into()).map(|entry| entry.arp),
             Some(Arp::Answered)
         );
-        assert_eq!(lookup(&table, Ipv4Addr::new(10, 0, 0, 3)), None);
+        assert_eq!(lookup(&table, Ipv4Addr::new(10, 0, 0, 3).into()), None);
+    }
+
+    #[test]
+    fn ipv6_entries_are_read_like_ipv4_ones() {
+        let ip = IpAddr::V6("fe80::1".parse::<Ipv6Addr>().unwrap());
+        let mut message = message_for(ip, Some([2; 6]), NeighbourState::Delay);
+        message.header.ifindex = 3;
+        message
+            .attributes
+            .push(NeighbourAttribute::CacheInfo(cache_info(6200, 0, 150)));
+        assert_eq!(
+            neighbour(&message),
+            Some(Neighbour {
+                ip,
+                mac: Mac([2; 6]),
+                arp: Arp::Pending,
+                interface: 3,
+                quiet_for: Some(Duration::from_millis(1500)),
+            })
+        );
     }
 
     #[test]

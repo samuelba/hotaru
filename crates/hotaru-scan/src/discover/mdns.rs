@@ -1,10 +1,10 @@
 //! Multicast DNS (Bonjour / Avahi): devices announce their names, models and services.
 
 use std::collections::HashSet;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::Duration;
 
-use mdns_sd::{ServiceDaemon, ServiceEvent, instance_name_unescaped};
+use mdns_sd::{ScopedIp, ServiceDaemon, ServiceEvent, instance_name_unescaped};
 use tokio::sync::mpsc;
 
 use crate::host::Mdns;
@@ -44,8 +44,8 @@ const FRIENDLY: &[&str] = &[
     "_spotify-connect._tcp",
 ];
 
-/// Listens for `window`, sending what each IPv4 host announces.
-pub async fn browse(window: Duration, found: mpsc::Sender<(Ipv4Addr, Mdns)>) {
+/// Listens for `window`, sending what each host announces with all the addresses it gives.
+pub async fn browse(window: Duration, found: mpsc::Sender<(Vec<IpAddr>, Mdns)>) {
     let daemon = match ServiceDaemon::new() {
         Ok(daemon) => Daemon(daemon),
         Err(error) => {
@@ -86,10 +86,14 @@ pub async fn browse(window: Duration, found: mpsc::Sender<(Ipv4Addr, Mdns)>) {
                 Some(ServiceEvent::ServiceResolved(service)) => {
                     let txt = |key: &str| service.get_property_val_str(key).map(str::to_owned);
                     let mdns = describe(&service.ty_domain, &service.fullname, &service.host, txt);
-                    for address in service.get_addresses_v4() {
-                        if found.send((address, mdns.clone())).await.is_err() {
-                            break;
-                        }
+                    let addresses = service.get_addresses();
+                    crate::scope::remember_all(addresses.iter().filter_map(|address| match address {
+                        ScopedIp::V6(address) => Some((*address.addr(), address.scope_id().index)),
+                        _ => None,
+                    }));
+                    let addresses = addresses.iter().map(ScopedIp::to_ip_addr).collect();
+                    if found.send((addresses, mdns)).await.is_err() {
+                        break;
                     }
                 }
                 Some(_) => {}

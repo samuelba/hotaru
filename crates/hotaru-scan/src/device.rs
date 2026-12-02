@@ -1,7 +1,7 @@
 //! A best guess at what kind of device a host is, from what it announces, its vendor and its
 //! open ports.
 
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
@@ -106,19 +106,21 @@ const ROUTER_VENDORS: &[&str] = &[
 /// What the scanning machine knows about its own network.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Known {
-    pub gateways: Vec<Ipv4Addr>,
+    pub gateways: Vec<IpAddr>,
     /// This machine's own addresses.
-    pub own: Vec<Ipv4Addr>,
+    pub own: Vec<IpAddr>,
 }
 
 impl Known {
     pub fn detect() -> Self {
-        let networks = interfaces::networks();
-        let mut gateways: Vec<_> = networks.iter().filter_map(|net| net.gateway).collect();
-        gateways.dedup();
+        let machine = interfaces::Machine::read();
         Self {
-            gateways,
-            own: networks.iter().map(|net| net.address).collect(),
+            gateways: machine.gateways(),
+            own: machine
+                .own_addresses()
+                .into_iter()
+                .map(|(address, _)| address)
+                .collect(),
         }
     }
 }
@@ -224,6 +226,8 @@ pub fn classify(host: &Host, known: &Known) -> Kind {
 
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv4Addr;
+
     use super::*;
     use crate::host::{HostPatch, Mdns, Upnp};
 
@@ -233,7 +237,7 @@ mod tests {
 
     fn gateway() -> Known {
         Known {
-            gateways: vec![Ipv4Addr::new(192, 168, 1, 9)],
+            gateways: vec![Ipv4Addr::new(192, 168, 1, 9).into()],
             own: vec![],
         }
     }
@@ -260,7 +264,7 @@ mod tests {
     fn this_computer_knows_itself() {
         let known = Known {
             gateways: vec![],
-            own: vec![Ipv4Addr::new(192, 168, 1, 9)],
+            own: vec![Ipv4Addr::new(192, 168, 1, 9).into()],
         };
         assert_eq!(classify(&with_ports(&[22]), &known), Kind::ThisComputer);
         let _ = Known::detect();

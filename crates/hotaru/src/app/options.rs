@@ -54,6 +54,11 @@ pub fn popover(app: &App) -> Element<'_, Message> {
             "Hosts at once",
             choice(&CONCURRENCY, scan.concurrency, Setting::Concurrency)
         ),
+        switch(
+            "Also find IPv6 devices on the networks you scan",
+            scan.ipv6,
+            Setting::Ipv6
+        ),
     ]
     .spacing(space::S);
     let learning = column![
@@ -119,6 +124,7 @@ pub fn summary(app: &App) -> Element<'_, Message> {
             Setting::Discovery
         ),
         toggle(app, "Services", scan.services, Setting::Services),
+        toggle(app, "IPv6", scan.ipv6, Setting::Ipv6),
         chip(app, None, timing, open),
     ]
     .spacing(space::XS)
@@ -209,7 +215,7 @@ mod tests {
     fn escape_closes_the_popover_and_keeps_the_selection() {
         let (mut app, _) = App::new();
         app.card = None;
-        app.selected = Some(std::net::Ipv4Addr::new(192, 168, 1, 1));
+        app.selected = Some(std::net::IpAddr::from([192, 168, 1, 1]));
         let _ = app.update(Message::ScanOptions(true));
         assert!(app.scan_options);
         let _ = app.update(Message::Key(

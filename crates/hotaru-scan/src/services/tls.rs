@@ -68,9 +68,9 @@ static CONNECTOR: LazyLock<TlsConnector> = LazyLock::new(|| {
 /// Opens TLS over `stream`, returning the session and the server's certificate.
 pub async fn handshake(
     stream: TcpStream,
-    ip: Ipv4Addr,
+    ip: std::net::IpAddr,
 ) -> Option<(TlsStream<TcpStream>, Option<Tls>)> {
-    let name = ServerName::IpAddress(std::net::IpAddr::V4(ip).into());
+    let name = ServerName::IpAddress(ip.into());
     let session = CONNECTOR.connect(name, stream).await.ok()?;
     let certificate = session
         .get_ref()
@@ -162,7 +162,7 @@ mod tests {
             let _ = session.shutdown().await;
         });
         let stream = TcpStream::connect(address).await.unwrap();
-        let (mut session, tls) = handshake(stream, Ipv4Addr::LOCALHOST).await.unwrap();
+        let (mut session, tls) = handshake(stream, Ipv4Addr::LOCALHOST.into()).await.unwrap();
         let tls = tls.unwrap();
         assert_eq!(tls.subject, "Printer");
         assert_eq!(tls.names, ["printer.local"]);

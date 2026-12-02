@@ -14,7 +14,7 @@ mod updates;
 mod view;
 
 use std::collections::VecDeque;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -86,7 +86,7 @@ pub enum Message {
     Stop,
     /// An event of the scan with this generation; events of earlier scans are dropped.
     Scanned(u64, ScanEvent),
-    Select(Ipv4Addr),
+    Select(IpAddr),
     Deselect,
     SortBy(SortKey),
     Scrolled(scrollable::Viewport),
@@ -111,7 +111,7 @@ pub enum Message {
     Woke(Result<(), String>),
     ToggleLivePing,
     PingTick,
-    Pinged(Ipv4Addr, Option<f32>),
+    Pinged(IpAddr, Option<f32>),
     Export(Format),
     ExportTo(Format, Result<Option<PathBuf>, String>),
     Show(Card),
@@ -136,7 +136,7 @@ pub struct Toast {
 
 #[derive(Debug)]
 pub struct LivePing {
-    pub ip: Ipv4Addr,
+    pub ip: IpAddr,
     pub samples: VecDeque<Option<f32>>,
 }
 
@@ -154,7 +154,7 @@ pub struct App {
     inventory: Inventory,
     results: Results,
     running: Option<iced::task::Handle>,
-    selected: Option<Ipv4Addr>,
+    selected: Option<IpAddr>,
     /// The port menu is open, so its hint stays hidden.
     ports_menu: bool,
     scan_options: bool,
@@ -611,7 +611,7 @@ impl App {
         focus.map_or_else(Task::none, operation::focus)
     }
 
-    fn select(&mut self, ip: Option<Ipv4Addr>) {
+    fn select(&mut self, ip: Option<IpAddr>) {
         if self.selected != ip {
             self.save_label();
         }
@@ -722,8 +722,10 @@ impl App {
     }
 
     /// The broadcast address of the local network `ip` is on.
-    fn broadcast_for(&self, ip: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
-        let ip = ip?;
+    fn broadcast_for(&self, ip: Option<IpAddr>) -> Option<Ipv4Addr> {
+        let Some(IpAddr::V4(ip)) = ip else {
+            return None;
+        };
         self.networks.iter().find_map(|network| {
             let broadcast = hotaru_scan::wol::broadcast_of(network.address, network.prefix);
             (hotaru_scan::wol::broadcast_of(ip, network.prefix) == broadcast).then_some(broadcast)
@@ -731,7 +733,7 @@ impl App {
     }
 
     /// The rows the table shows now.
-    fn rows(&self) -> Vec<Ipv4Addr> {
+    fn rows(&self) -> Vec<IpAddr> {
         self.results.rows(
             self.settings.filter,
             &self.search,
@@ -808,7 +810,7 @@ fn parse(text: &str) -> Result<Targets, String> {
 }
 
 /// One ping, for the live view; `None` when it was lost.
-async fn ping_once(ip: Ipv4Addr) -> Option<f32> {
+async fn ping_once(ip: IpAddr) -> Option<f32> {
     let pinger = hotaru_scan::probe::Pinger::new();
     let ping = pinger.ping(ip, 1, Duration::from_secs(1)).await?;
     (ping.received > 0).then_some(ping.rtt_ms)

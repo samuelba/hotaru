@@ -1,7 +1,7 @@
 //! Renders the window with a made-up network, without a display. Every view is built and drawn;
 //! with `HOTARU_PREVIEW=<folder>` the pictures are written there to look at.
 
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 use hotaru_scan::history::{Change, Seen, Snapshot};
 use hotaru_scan::host::{Http, Mdns, NetBios, Ping, Service, Tls, Upnp};
@@ -12,8 +12,8 @@ use iced::Theme;
 use super::scan::Results;
 use super::{App, Card, style};
 
-fn ip(last: u8) -> Ipv4Addr {
-    Ipv4Addr::new(192, 168, 1, last)
+fn ip(last: u8) -> IpAddr {
+    IpAddr::from([192, 168, 1, last])
 }
 
 fn host(last: u8, rtt: f32, mac: [u8; 6], vendor: &str) -> Host {
@@ -121,9 +121,41 @@ fn network() -> Vec<Host> {
     let mut camera = host(88, 31.0, [0x78, 0x8c, 0xb5, 0x1c, 0xd2, 0x94], "TP-Link");
     ports(&mut camera, &[443, 554]);
     let quiet = Host::new(ip(90));
+    for address in [
+        "2001:db8:1::10",
+        "fd00:abcd:1234:5678:9abc:def0:1234:5678",
+        "fe80::211:32ff:fe55:2bcb",
+    ] {
+        nas.apply(HostPatch::Ipv6(address.parse().unwrap()));
+    }
+    hass.apply(HostPatch::Ipv6(
+        "fe80::8ab3:da8a:a3c0:c342".parse().unwrap(),
+    ));
+    let tablet = tablet();
     vec![
-        router, nas, printer, speaker, tv, phone, hass, desk, camera, quiet,
+        router, nas, printer, speaker, tv, phone, hass, desk, camera, quiet, tablet,
     ]
+}
+
+/// A device seen only over IPv6.
+fn tablet() -> Host {
+    let mut tablet = Host::new("2001:db8:1::5c3a:9e1f".parse::<IpAddr>().unwrap());
+    tablet.apply(HostPatch::Ping(Ping {
+        sent: 2,
+        received: 2,
+        rtt_ms: 21.0,
+        min_ms: 18.0,
+        max_ms: 25.0,
+        ttl: None,
+    }));
+    tablet.apply(HostPatch::Mac {
+        mac: Mac([0x8e, 0xd6, 0x1c, 0xdf, 0x69, 0x93]),
+        vendor: None,
+    });
+    tablet.apply(HostPatch::Ipv6(
+        "fe80::8cd6:1cff:fedf:6993".parse().unwrap(),
+    ));
+    tablet
 }
 
 fn demo(palette: Palette) -> App {
@@ -139,6 +171,7 @@ fn demo(palette: Palette) -> App {
         taken: 1_764_590_000,
         hosts: vec![Seen {
             ip: ip(31),
+            ipv6: Vec::new(),
             mac: Some(Mac([1, 2, 3, 4, 5, 6])),
             name: Some("old-laptop".to_owned()),
             ports: vec![],
@@ -309,6 +342,7 @@ fn two_past_scans_draw_compared() {
     };
     before.hosts.push(Seen {
         ip: ip(31),
+        ipv6: Vec::new(),
         mac: Some(Mac([0x00, 0x11, 0x32, 4, 5, 6])),
         name: Some("old-nas".to_owned()),
         ports: vec![22, 445, 5000],

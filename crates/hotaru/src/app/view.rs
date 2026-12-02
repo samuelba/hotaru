@@ -589,8 +589,13 @@ fn target_help<'a>(palette: hotaru_ui::Palette) -> Vec<Element<'a, Message>> {
         example("Range", "192.168.1.1-192.168.1.100"),
         example("Short range", "192.168.1.1-100"),
         example("Subnet", "192.168.1.0/24"),
+        example("IPv6", "2001:db8::20"),
         example("Name", "nas.local"),
         text("Separate several with commas or spaces. Press ★ to keep targets in the sidebar.")
+            .size(12)
+            .style(style::muted(palette))
+            .into(),
+        text("Scanning your network finds its IPv6 devices too.")
             .size(12)
             .style(style::muted(palette))
             .into(),

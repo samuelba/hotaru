@@ -3,7 +3,7 @@
 //! `~/.local/share/hotaru/devices.ron`.
 
 use std::collections::BTreeMap;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 use hotaru_scan::{Host, Mac};
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub struct Device {
     /// Seconds since the Unix epoch.
     pub first_seen: i64,
     pub last_seen: i64,
-    pub last_ip: Option<Ipv4Addr>,
+    pub last_ip: Option<IpAddr>,
     pub mac: Option<Mac>,
 }
 
@@ -28,7 +28,7 @@ pub struct Inventory(pub BTreeMap<String, Device>);
 
 /// How a device is told apart: its hardware address, which outlives a DHCP lease, or else its
 /// IP address.
-pub fn key(ip: Ipv4Addr, mac: Option<Mac>) -> String {
+pub fn key(ip: IpAddr, mac: Option<Mac>) -> String {
     match mac {
         Some(mac) if !mac.is_zero() => mac.to_string(),
         _ => ip.to_string(),
@@ -51,16 +51,16 @@ impl Inventory {
         }
     }
 
-    pub fn get(&self, ip: Ipv4Addr, mac: Option<Mac>) -> Option<&Device> {
+    pub fn get(&self, ip: IpAddr, mac: Option<Mac>) -> Option<&Device> {
         self.0.get(&key(ip, mac))
     }
 
-    pub fn label(&self, ip: Ipv4Addr, mac: Option<Mac>) -> Option<&str> {
+    pub fn label(&self, ip: IpAddr, mac: Option<Mac>) -> Option<&str> {
         self.get(ip, mac)?.label.as_deref()
     }
 
     /// Sets or, with an empty `label`, clears the label of a device.
-    pub fn set_label(&mut self, ip: Ipv4Addr, mac: Option<Mac>, label: &str, now: i64) {
+    pub fn set_label(&mut self, ip: IpAddr, mac: Option<Mac>, label: &str, now: i64) {
         let device = self.0.entry(key(ip, mac)).or_insert_with(|| Device {
             first_seen: now,
             last_seen: now,
@@ -89,7 +89,7 @@ impl Inventory {
     }
 
     /// The hardware address last seen at `ip`, for waking a device that is off.
-    pub fn mac_of(&self, ip: Ipv4Addr) -> Option<Mac> {
+    pub fn mac_of(&self, ip: IpAddr) -> Option<Mac> {
         self.0
             .values()
             .filter(|device| device.last_ip == Some(ip))
@@ -104,8 +104,19 @@ mod tests {
 
     use super::*;
 
-    fn ip(last: u8) -> Ipv4Addr {
-        Ipv4Addr::new(10, 0, 0, last)
+    fn ip(last: u8) -> IpAddr {
+        IpAddr::from([10, 0, 0, last])
+    }
+
+    #[test]
+    fn inventories_saved_before_ipv6_still_load() {
+        let saved = r#"({"aa:bb:cc:dd:ee:ff": (label: Some("NAS"), first_seen: 1, last_seen: 2, last_ip: Some("10.0.0.5"), mac: Some("aa:bb:cc:dd:ee:ff"))})"#;
+        let inventory: Inventory = ron::from_str(saved).unwrap();
+        let mac = "aa:bb:cc:dd:ee:ff".parse().ok();
+        assert_eq!(inventory.label(ip(9), mac), Some("NAS"));
+        assert_eq!(inventory.get(ip(9), mac).unwrap().last_ip, Some(ip(5)));
+        let round_trip = ron::to_string(&inventory).unwrap();
+        assert_eq!(ron::from_str::<Inventory>(&round_trip).unwrap(), inventory);
     }
 
     #[test]

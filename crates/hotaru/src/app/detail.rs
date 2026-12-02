@@ -3,7 +3,7 @@
 
 use hotaru_scan::device::{self, Kind};
 use hotaru_scan::history::Change;
-use hotaru_scan::host::{Service, Tls};
+use hotaru_scan::host::{Ipv6Scope, Service, Tls};
 use hotaru_scan::{Host, ports};
 use hotaru_ui::icon::Icon;
 use hotaru_ui::widget::{icon_button, secondary_button, small_icon_button};
@@ -69,6 +69,9 @@ pub fn view<'a>(app: &'a App, host: &'a Host) -> Element<'a, Message> {
     let mut body = column![top, label].spacing(space::M);
     body = body.push(actions(app, host, mac));
     body = body.push(facts(app, host, mac));
+    if let Some(ipv6) = ipv6(palette, host) {
+        body = body.push(ipv6);
+    }
     if let Some(before) = before(app, host) {
         body = body.push(before);
     }
@@ -165,7 +168,11 @@ fn actions<'a>(
 
 fn facts<'a>(app: &'a App, host: &'a Host, mac: Option<hotaru_scan::Mac>) -> Element<'a, Message> {
     let palette = app.palette;
-    let mut lines: Vec<(&str, String, bool)> = vec![("Address", host.ip.to_string(), true)];
+    let mut lines: Vec<(&str, String, bool)> = Vec::new();
+    // IPv6 addresses are too long for this column; they get a group of their own.
+    if host.ip.is_ipv4() {
+        lines.push(("Address", host.ip.to_string(), true));
+    }
     if let Some(mac) = mac {
         let note = if host.mac.is_none() {
             " (last seen)"
@@ -239,6 +246,47 @@ fn facts<'a>(app: &'a App, host: &'a Host, mac: Option<hotaru_scan::Mac>) -> Ele
         line.into()
     });
     group(palette, "Details", rows.collect())
+}
+
+/// Every IPv6 address of the host, each across the whole panel with a word on what it is.
+fn ipv6(palette: Palette, host: &Host) -> Option<Element<'_, Message>> {
+    let items: Vec<_> = host
+        .ipv6_addresses()
+        .map(|address| {
+            let line = row![
+                text(address.to_string())
+                    .size(12)
+                    .font(style::MONO)
+                    .wrapping(text::Wrapping::None)
+                    .width(Length::Fill),
+                small_icon_button(
+                    Icon::Copy,
+                    "Copy",
+                    palette,
+                    Some(Message::Copy(address.to_string())),
+                ),
+            ]
+            .spacing(space::S)
+            .align_y(Alignment::Center);
+            column![
+                line,
+                text(ipv6_kind(address))
+                    .size(11)
+                    .style(style::muted(palette)),
+            ]
+            .into()
+        })
+        .collect();
+    (!items.is_empty()).then(|| group(palette, "IPv6", items))
+}
+
+/// What an IPv6 address is for, in plain words.
+fn ipv6_kind(address: std::net::Ipv6Addr) -> &'static str {
+    match Ipv6Scope::of(address) {
+        Ipv6Scope::LinkLocal => "Link-local · only on this cable or Wi-Fi",
+        Ipv6Scope::UniqueLocal => "Private · stays inside your network",
+        Ipv6Scope::Global => "Public · can be reached from the internet, if allowed",
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -588,9 +636,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ipv6_addresses_say_what_they_are_for() {
+        let kind = |text: &str| ipv6_kind(text.parse().unwrap());
+        assert!(kind("fe80::1").starts_with("Link-local"));
+        assert!(kind("fd00::1").starts_with("Private"));
+        assert!(kind("2001:db8::1").starts_with("Public"));
+    }
+
+    #[test]
     fn live_ping_summaries_read_well() {
         let mut live = LivePing {
-            ip: Ipv4Addr::LOCALHOST,
+            ip: Ipv4Addr::LOCALHOST.into(),
             samples: VecDeque::new(),
         };
         assert_eq!(summary(&live), "Waiting for the first answer…");

@@ -87,7 +87,7 @@ pub fn write(
         Format::IpPort => {
             for row in rows {
                 for port in row.host.open_ports() {
-                    writeln!(out, "{}:{port}", row.host.ip)?;
+                    writeln!(out, "{}", crate::scope::socket(row.host.ip, port))?;
                 }
             }
             Ok(())
@@ -111,7 +111,7 @@ const COLUMNS: [&str; 13] = [
     "Open ports",
 ];
 
-fn cells(row: &Row<'_>, known: &Known) -> [String; 14] {
+fn cells(row: &Row<'_>, known: &Known) -> [String; 15] {
     let host = row.host;
     let ping = host.ping.filter(|ping| ping.received > 0);
     [
@@ -150,13 +150,23 @@ fn cells(row: &Row<'_>, known: &Known) -> [String; 14] {
             })
             .collect::<Vec<_>>()
             .join("; "),
+        ipv6(host),
     ]
+}
+
+/// The device's other IPv6 addresses, separated by spaces.
+fn ipv6(host: &Host) -> String {
+    host.ipv6
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn csv(rows: &[Row<'_>], known: &Known, out: &mut impl Write) -> io::Result<()> {
     let mut writer = ::csv::Writer::from_writer(out);
     let mut header = COLUMNS.to_vec();
-    header.push("Services");
+    header.extend(["Services", "IPv6"]);
     writer.write_record(&header)?;
     for row in rows {
         writer.write_record(cells(row, known))?;
@@ -165,10 +175,10 @@ fn csv(rows: &[Row<'_>], known: &Known, out: &mut impl Write) -> io::Result<()> 
 }
 
 fn text(rows: &[Row<'_>], known: &Known, out: &mut impl Write) -> io::Result<()> {
-    let table: Vec<[String; 6]> = rows
+    let table: Vec<[String; 7]> = rows
         .iter()
         .map(|row| {
-            let [ip, _, name, label, _, mac, vendor, kind, _, ping, ..] = cells(row, known);
+            let [ip, _, name, label, _, mac, vendor, kind, _, ping, .., ipv6] = cells(row, known);
             let ports = row
                 .host
                 .open_ports()
@@ -191,10 +201,19 @@ fn text(rows: &[Row<'_>], known: &Known, out: &mut impl Write) -> io::Result<()>
                 format!("{vendor} {kind}").trim().to_owned(),
                 ping,
                 ports,
+                ipv6,
             ]
         })
         .collect();
-    let header = ["IP", "Name", "MAC", "Vendor / type", "Ping", "Open ports"];
+    let header = [
+        "IP",
+        "Name",
+        "MAC",
+        "Vendor / type",
+        "Ping",
+        "Open ports",
+        "IPv6",
+    ];
     let mut widths = header.map(str::len);
     for line in &table {
         for (width, cell) in widths.iter_mut().zip(line) {
@@ -221,7 +240,7 @@ fn text(rows: &[Row<'_>], known: &Known, out: &mut impl Write) -> io::Result<()>
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
 
     use super::*;
     use crate::host::{HostPatch, Mac, Ping};
@@ -255,12 +274,12 @@ mod tests {
             .iter()
             .map(|host| Row {
                 host,
-                label: (host.ip.octets()[3] == 1).then_some("Our router"),
+                label: (host.ip == IpAddr::from([192, 168, 1, 1])).then_some("Our router"),
             })
             .collect();
         let mut out = Vec::new();
         let known = Known {
-            gateways: vec![Ipv4Addr::new(192, 168, 1, 1)],
+            gateways: vec![IpAddr::from([192, 168, 1, 1])],
             own: vec![],
         };
         write(&rows, format, &known, &mut out).unwrap();
@@ -275,7 +294,7 @@ mod tests {
         assert!(lines[0].starts_with("IP,Status,Name,Label,Hostname,MAC"));
         assert_eq!(
             lines[1],
-            "192.168.1.1,up,fritz.box,Our router,fritz.box,3c:a6:2f:01:02:03,AVM,Router,,1.2,0%,64,53 80,"
+            "192.168.1.1,up,fritz.box,Our router,fritz.box,3c:a6:2f:01:02:03,AVM,Router,,1.2,0%,64,53 80,,"
         );
         assert!(lines[2].starts_with("192.168.1.2,down,"));
     }
@@ -299,6 +318,42 @@ mod tests {
         assert!(lines[1].contains("Our router"));
         assert!(lines[1].ends_with("53/DNS 80/HTTP"));
         assert_eq!(lines[1].find("Our router"), lines[0].find("Name"));
+    }
+
+    #[test]
+    fn ipv6_addresses_are_exported() {
+        let mut nas = Host::new(IpAddr::from([192, 168, 1, 5]));
+        nas.apply(HostPatch::Ipv6("2001:db8::5".parse().unwrap()));
+        nas.apply(HostPatch::Ipv6("fe80::5".parse().unwrap()));
+        let mut six = Host::new("2001:db8::9".parse::<IpAddr>().unwrap());
+        six.apply(HostPatch::Ports {
+            open: vec![22],
+            filtered: vec![],
+        });
+        let rows = [&nas, &six].map(|host| Row { host, label: None });
+        let export = |format| {
+            let mut out = Vec::new();
+            write(&rows, format, &Known::default(), &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let csv = export(Format::Csv);
+        assert!(csv.lines().next().unwrap().ends_with(",Services,IPv6"));
+        assert!(
+            csv.lines()
+                .nth(1)
+                .unwrap()
+                .ends_with(",2001:db8::5 fe80::5")
+        );
+        assert_eq!(export(Format::IpPort), "[2001:db8::9]:22\n");
+        let json: serde_json::Value = serde_json::from_str(&export(Format::Json)).unwrap();
+        assert_eq!(json[0]["ipv6"][0], "2001:db8::5");
+        assert!(
+            export(Format::Text)
+                .lines()
+                .nth(1)
+                .unwrap()
+                .ends_with("2001:db8::5 fe80::5")
+        );
     }
 
     #[test]

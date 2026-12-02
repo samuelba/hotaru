@@ -1,6 +1,6 @@
 //! Finding out whether a host is there: ICMP echo ("ping") and TCP knocks.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
@@ -46,11 +46,12 @@ impl std::fmt::Display for Method {
     }
 }
 
-/// Sends pings over an unprivileged ICMP socket, which Linux allows for the groups in
+/// Sends pings over unprivileged ICMP and `ICMPv6` sockets, which Linux allows for the groups in
 /// `net.ipv4.ping_group_range`, so no root or capabilities are needed.
 #[derive(Clone)]
 pub struct Pinger {
-    client: Option<Client>,
+    v4: Option<Client>,
+    v6: Option<Client>,
 }
 
 impl std::fmt::Debug for Pinger {
@@ -66,27 +67,39 @@ static IDENTIFIER: AtomicU16 = AtomicU16::new(1);
 impl Pinger {
     /// Must run inside a tokio runtime.
     pub fn new() -> Self {
-        let config = Config::builder()
-            .kind(ICMP::V4)
-            .sock_type_hint(socket2::Type::DGRAM)
-            .build();
-        let client = Client::new(&config)
-            .inspect_err(|error| tracing::info!(%error, "ICMP is not available"))
-            .ok();
-        Self { client }
+        let client = |kind| {
+            let config = Config::builder()
+                .kind(kind)
+                .sock_type_hint(socket2::Type::DGRAM)
+                .build();
+            Client::new(&config)
+                .inspect_err(|error| tracing::info!(%error, ?kind, "ICMP is not available"))
+                .ok()
+        };
+        Self {
+            v4: client(ICMP::V4),
+            v6: client(ICMP::V6),
+        }
     }
 
+    /// Whether IPv4 pings can be sent; IPv6 ones fall back to TCP knocks on their own.
     pub fn is_available(&self) -> bool {
-        self.client.is_some()
+        self.v4.is_some()
     }
 
     /// Sends `count` pings one after another, each waiting up to `timeout`. `None` when ICMP is
     /// unavailable.
-    pub async fn ping(&self, ip: Ipv4Addr, count: u8, timeout: Duration) -> Option<Ping> {
-        let client = self.client.as_ref()?;
+    pub async fn ping(&self, ip: IpAddr, count: u8, timeout: Duration) -> Option<Ping> {
+        let client = match ip {
+            IpAddr::V4(_) => self.v4.as_ref()?,
+            IpAddr::V6(_) => self.v6.as_ref()?,
+        };
         let identifier = PingIdentifier(IDENTIFIER.fetch_add(1, Ordering::Relaxed));
-        let mut pinger = client.pinger(IpAddr::V4(ip), identifier).await;
+        let mut pinger = client.pinger(ip, identifier).await;
         pinger.timeout(timeout);
+        if let IpAddr::V6(address) = ip {
+            pinger.scope_id(crate::scope::of(address));
+        }
         let mut times = Vec::new();
         let mut ttl = None;
         for sequence in 0..count {
@@ -134,11 +147,11 @@ fn stats(sent: u8, times: &[f32], ttl: Option<u8>) -> Ping {
 
 /// Knocks on [`KNOCK_PORTS`] at once: a host that accepts or refuses any of them is there.
 /// Each attempt holds a permit of `sockets`, the scan's budget of open sockets.
-pub async fn knock(ip: Ipv4Addr, timeout: Duration, sockets: &Semaphore) -> bool {
+pub async fn knock(ip: IpAddr, timeout: Duration, sockets: &Semaphore) -> bool {
     knock_on(ip, &KNOCK_PORTS, timeout, sockets).await
 }
 
-async fn knock_on(ip: Ipv4Addr, ports: &[u16], timeout: Duration, sockets: &Semaphore) -> bool {
+async fn knock_on(ip: IpAddr, ports: &[u16], timeout: Duration, sockets: &Semaphore) -> bool {
     let attempts = ports.iter().map(|&port| {
         Box::pin(async move {
             let Ok(_permit) = sockets.acquire().await else {
@@ -155,6 +168,8 @@ async fn knock_on(ip: Ipv4Addr, ports: &[u16], timeout: Duration, sockets: &Sema
 
 #[cfg(test)]
 mod tests {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
     use tokio::net::TcpListener;
 
     use super::*;
@@ -176,21 +191,34 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let timeout = Duration::from_secs(2);
-        assert!(knock_on(Ipv4Addr::LOCALHOST, &[port], timeout, &Semaphore::new(4)).await);
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        assert!(knock_on(ip, &[port], timeout, &Semaphore::new(4)).await);
         drop(listener);
-        assert!(knock_on(Ipv4Addr::LOCALHOST, &[port], timeout, &Semaphore::new(4)).await);
+        assert!(knock_on(ip, &[port], timeout, &Semaphore::new(4)).await);
+    }
+
+    #[tokio::test]
+    async fn ipv6_hosts_answer_knocks() {
+        let Ok(listener) = TcpListener::bind("[::1]:0").await else {
+            return;
+        };
+        let port = listener.local_addr().unwrap().port();
+        let ip = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        assert!(knock_on(ip, &[port], Duration::from_secs(2), &Semaphore::new(4)).await);
     }
 
     #[tokio::test]
     async fn localhost_answers_pings_when_icmp_is_allowed() {
         let pinger = Pinger::new();
-        let Some(ping) = pinger
-            .ping(Ipv4Addr::LOCALHOST, 2, Duration::from_secs(1))
-            .await
-        else {
-            return;
-        };
-        assert_eq!(ping.sent, 2);
-        assert!(ping.received > 0);
+        for ip in [
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ] {
+            let Some(ping) = pinger.ping(ip, 2, Duration::from_secs(1)).await else {
+                continue;
+            };
+            assert_eq!(ping.sent, 2);
+            assert!(ping.received > 0, "{ip} did not answer");
+        }
     }
 }

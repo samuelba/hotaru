@@ -1,10 +1,10 @@
 //! The networks this machine sits on, to offer them as scan targets.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::host::Mac;
+use crate::host::{Ipv6Scope, Mac};
 use crate::targets::{Target, Targets};
 
 /// One IPv4 network of one interface.
@@ -24,7 +24,7 @@ impl Network {
         let prefix = self.prefix.max(16);
         let mask = u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0);
         Target::Cidr {
-            network: Ipv4Addr::from_bits(self.address.to_bits() & mask),
+            network: Ipv4Addr::from_bits(self.address.to_bits() & mask).into(),
             prefix,
         }
     }
@@ -34,24 +34,44 @@ impl Network {
     }
 }
 
+/// The interfaces that are up, leaving out loopback.
+fn up_interfaces() -> Vec<netdev::Interface> {
+    netdev::get_interfaces()
+        .into_iter()
+        .filter(|interface| interface.is_up() && !interface.is_loopback())
+        .collect()
+}
+
+fn mac_of(interface: &netdev::Interface) -> Option<Mac> {
+    interface
+        .mac_addr
+        .map(|mac| Mac(mac.octets()))
+        .filter(|mac| !mac.is_zero())
+}
+
 /// The machine's IPv4 networks that are up, leaving out loopback and point-to-point links.
 /// The one with the default route comes first.
 pub fn networks() -> Vec<Network> {
+    networks_of(&up_interfaces())
+}
+
+/// The interfaces that are up and have IPv6, leaving out loopback.
+pub fn links() -> Vec<Link> {
+    links_of(&up_interfaces())
+}
+
+fn networks_of(interfaces: &[netdev::Interface]) -> Vec<Network> {
     let default = netdev::get_default_interface()
         .ok()
         .map(|interface| interface.index);
-    let mut networks: Vec<(bool, Network)> = netdev::get_interfaces()
-        .into_iter()
-        .filter(|interface| interface.is_up() && !interface.is_loopback())
+    let mut networks: Vec<(bool, Network)> = interfaces
+        .iter()
         .flat_map(|interface| {
             let gateway = interface
                 .gateway
                 .as_ref()
                 .and_then(|gateway| gateway.ipv4.first().copied());
-            let mac = interface
-                .mac_addr
-                .map(|mac| Mac(mac.octets()))
-                .filter(|mac| !mac.is_zero());
+            let mac = mac_of(interface);
             let wireless = interface.if_type == netdev::prelude::InterfaceType::Wireless80211
                 || interface.name.starts_with("wl");
             let is_default = Some(interface.index) == default;
@@ -59,7 +79,7 @@ pub fn networks() -> Vec<Network> {
                 .ipv4
                 .iter()
                 .filter(|net| net.prefix_len() < 31 && !net.addr().is_link_local())
-                .map(|net| {
+                .map(move |net| {
                     (
                         is_default,
                         Network {
@@ -72,29 +92,135 @@ pub fn networks() -> Vec<Network> {
                         },
                     )
                 })
-                .collect::<Vec<_>>()
         })
         .collect();
     networks.sort_by_key(|(is_default, network)| (!is_default, network.interface.clone()));
     networks.into_iter().map(|(_, network)| network).collect()
 }
 
-/// This machine's own addresses and hardware addresses, which the neighbour table leaves out.
-pub fn own_addresses() -> Vec<(Ipv4Addr, Option<Mac>)> {
-    networks()
-        .into_iter()
-        .map(|network| (network.address, network.mac))
+/// One interface as IPv6 neighbour discovery sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub index: u32,
+    pub mac: Option<Mac>,
+    pub ipv4: Vec<(Ipv4Addr, u8)>,
+    /// Its IPv6 addresses that are not deprecated, widest first.
+    pub ipv6: Vec<(Ipv6Addr, u8)>,
+    pub gateway: Option<Ipv6Addr>,
+}
+
+impl Link {
+    /// Whether a scan of `targets` covers this link: one of its networks overlaps them.
+    pub fn covered_by(&self, targets: &Targets) -> bool {
+        let ipv4 = self
+            .ipv4
+            .iter()
+            .map(|(address, prefix)| (IpAddr::V4(*address), *prefix));
+        let ipv6 = self
+            .ipv6
+            .iter()
+            .filter(|(address, _)| !address.is_unicast_link_local())
+            .map(|(address, prefix)| (IpAddr::V6(*address), *prefix));
+        ipv4.chain(ipv6)
+            .any(|(address, prefix)| targets.overlaps(address, prefix))
+    }
+
+    /// Whether `address` is on this link: link-local and given or met here, or in one of its
+    /// subnets.
+    pub fn has(&self, address: Ipv6Addr) -> bool {
+        if address.is_unicast_link_local() {
+            return crate::scope::known(address) == Some(self.index);
+        }
+        self.ipv6.iter().any(|(own, prefix)| {
+            !own.is_unicast_link_local()
+                && crate::targets::in_subnet(address.into(), (*own).into(), *prefix)
+        })
+    }
+}
+
+fn links_of(interfaces: &[netdev::Interface]) -> Vec<Link> {
+    interfaces
+        .iter()
+        .filter_map(|interface| {
+            let flags = interface
+                .ipv6_addr_flags
+                .iter()
+                .map(Some)
+                .chain(std::iter::repeat(None));
+            let mut ipv6: Vec<(Ipv6Addr, u8)> = interface
+                .ipv6
+                .iter()
+                .zip(flags)
+                .filter(|(_, flags)| flags.is_none_or(|flags| !flags.deprecated))
+                .map(|(net, _)| (net.addr(), net.prefix_len()))
+                .collect();
+            ipv6.sort_by_key(|(address, _)| Ipv6Scope::rank(address));
+            ipv6.first()?;
+            Some(Link {
+                index: interface.index,
+                mac: mac_of(interface),
+                ipv4: interface
+                    .ipv4
+                    .iter()
+                    .map(|net| (net.addr(), net.prefix_len()))
+                    .collect(),
+                gateway: interface
+                    .gateway
+                    .as_ref()
+                    .and_then(|gateway| gateway.ipv6.first().copied()),
+                ipv6,
+            })
+        })
         .collect()
 }
 
-/// The default gateways, which are almost always routers.
-pub fn gateways() -> Vec<Ipv4Addr> {
-    let mut gateways: Vec<_> = networks()
-        .into_iter()
-        .filter_map(|net| net.gateway)
-        .collect();
-    gateways.dedup();
-    gateways
+/// One reading of this machine's interfaces, for the questions that need several of them.
+#[derive(Debug, Clone, Default)]
+pub struct Machine {
+    pub networks: Vec<Network>,
+    pub links: Vec<Link>,
+}
+
+impl Machine {
+    pub fn read() -> Self {
+        let interfaces = up_interfaces();
+        Self {
+            networks: networks_of(&interfaces),
+            links: links_of(&interfaces),
+        }
+    }
+
+    /// This machine's own addresses and hardware addresses, which the neighbour table leaves
+    /// out.
+    pub fn own_addresses(&self) -> Vec<(IpAddr, Option<Mac>)> {
+        let ipv4 = self
+            .networks
+            .iter()
+            .map(|network| (IpAddr::V4(network.address), network.mac));
+        let ipv6 = self.links.iter().flat_map(|link| {
+            link.ipv6
+                .iter()
+                .map(|(address, _)| (IpAddr::V6(*address), link.mac))
+        });
+        ipv4.chain(ipv6).collect()
+    }
+
+    /// The default gateways, which are almost always routers.
+    pub fn gateways(&self) -> Vec<IpAddr> {
+        let ipv4 = self
+            .networks
+            .iter()
+            .filter_map(|net| net.gateway)
+            .map(IpAddr::V4);
+        let ipv6 = self
+            .links
+            .iter()
+            .filter_map(|link| link.gateway)
+            .map(IpAddr::V6);
+        let mut gateways: Vec<_> = ipv4.chain(ipv6).collect();
+        gateways.dedup();
+        gateways
+    }
 }
 
 #[cfg(test)]
@@ -129,7 +255,38 @@ mod tests {
         for network in networks() {
             assert!(!network.address.is_loopback());
         }
-        let _ = gateways();
-        let _ = own_addresses();
+        let machine = Machine::read();
+        let _ = machine.gateways();
+        let _ = machine.own_addresses();
+        for link in links() {
+            assert!(!link.ipv6.is_empty());
+        }
+    }
+
+    #[test]
+    fn links_are_covered_by_scans_of_their_networks() {
+        let link = Link {
+            index: 2,
+            mac: None,
+            ipv4: vec![("192.168.1.42".parse().unwrap(), 24)],
+            ipv6: vec![
+                ("fe80::1".parse().unwrap(), 64),
+                ("2001:db8:1::42".parse().unwrap(), 64),
+            ],
+            gateway: None,
+        };
+        let covers = |text| link.covered_by(&Targets::parse(text).unwrap());
+        assert!(covers("192.168.1.0/24"));
+        assert!(covers("192.168.1.10-20"));
+        assert!(covers("2001:db8:1::5"));
+        assert!(!covers("192.168.2.0/24"));
+        assert!(!covers("fe80::5"));
+        assert!(!covers("nas.lan"));
+        assert!(link.has("2001:db8:1::1".parse().unwrap()));
+        assert!(link.has("2001:db8:1::ffff".parse().unwrap()));
+        assert!(!link.has("2001:db8:2::1".parse().unwrap()));
+        crate::scope::remember("fe80::77".parse().unwrap(), 2);
+        assert!(link.has("fe80::77".parse().unwrap()));
+        assert!(!link.has("fe80::78".parse().unwrap()));
     }
 }

@@ -2,7 +2,7 @@
 //! of the same targets, and which rows the table shows in which order.
 
 use std::collections::BTreeMap;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use hotaru_scan::history::{self, Change, Seen, Snapshot};
@@ -53,7 +53,7 @@ impl Sort {
 
 #[derive(Debug, Default)]
 pub struct Results {
-    pub hosts: IndexMap<Ipv4Addr, Host>,
+    pub hosts: IndexMap<IpAddr, Host>,
     /// The targets as typed and the ports as keyed, which tie scans together in the history.
     pub targets: String,
     pub ports: String,
@@ -67,7 +67,7 @@ pub struct Results {
     pub unresolved: Vec<String>,
     /// The scan to compare with: the last one of the same targets, or one picked in the history.
     pub previous: Option<Snapshot>,
-    pub changes: BTreeMap<Ipv4Addr, Change>,
+    pub changes: BTreeMap<IpAddr, Change>,
     /// A past scan shown from the history, taken at this time.
     pub past: Option<i64>,
 }
@@ -92,6 +92,7 @@ impl Results {
             .map(|seen| {
                 let mut host = Host::new(seen.ip);
                 host.alive = true;
+                host.ipv6.clone_from(&seen.ipv6);
                 host.ping = seen.ping;
                 host.mac = seen.mac;
                 host.vendor = seen
@@ -132,7 +133,7 @@ impl Results {
                 let ip = host.ip;
                 let earlier = self.hosts.insert(ip, *host);
                 if let (Some(earlier), Some(probed)) = (earlier, self.hosts.get_mut(&ip)) {
-                    merge(probed, earlier);
+                    probed.merge(earlier);
                 }
                 self.note_arrival(ip);
             }
@@ -150,7 +151,7 @@ impl Results {
     }
 
     /// Marks a host that is up and was not there last time as new, while the scan runs.
-    fn note_arrival(&mut self, ip: Ipv4Addr) {
+    fn note_arrival(&mut self, ip: IpAddr) {
         let (Some(previous), Some(host)) = (&self.previous, self.hosts.get(&ip)) else {
             return;
         };
@@ -206,7 +207,7 @@ impl Results {
     }
 
     /// The host as the compared scan saw it: at the same address, or where it moved from.
-    pub fn before(&self, ip: Ipv4Addr) -> Option<&Seen> {
+    pub fn before(&self, ip: IpAddr) -> Option<&Seen> {
         let at = match self.changes.get(&ip) {
             Some(Change::Moved { from }) => *from,
             Some(Change::New) | None => return None,
@@ -255,7 +256,7 @@ impl Results {
         search: &str,
         sort: Sort,
         inventory: &Inventory,
-    ) -> Vec<Ipv4Addr> {
+    ) -> Vec<IpAddr> {
         let search = search.trim().to_lowercase();
         let mut rows: Vec<&Host> = self
             .hosts
@@ -311,6 +312,9 @@ fn matches(host: &Host, search: &str, inventory: &Inventory) -> bool {
     let has =
         |value: Option<&str>| value.is_some_and(|value| value.to_lowercase().contains(search));
     host.ip.to_string().contains(search)
+        || host
+            .ipv6_addresses()
+            .any(|address| address.to_string().contains(search))
         || has(host.name())
         || has(host.hostname.as_deref())
         || has(host.vendor.as_deref())
@@ -320,21 +324,6 @@ fn matches(host: &Host, search: &str, inventory: &Inventory) -> bool {
         || host.open_ports().any(|port| port.to_string() == search)
 }
 
-/// Keeps what arrived about a host before its probe did, such as a multicast announcement.
-fn merge(probed: &mut Host, earlier: Host) {
-    probed.alive |= earlier.alive;
-    probed.hostname = probed.hostname.take().or(earlier.hostname);
-    probed.mdns = probed.mdns.take().or(earlier.mdns);
-    probed.upnp = probed.upnp.take().or(earlier.upnp);
-    probed.netbios = probed.netbios.take().or(earlier.netbios);
-    if probed.open.is_empty() {
-        probed.open = earlier.open;
-        probed.filtered = earlier.filtered;
-    }
-    probed.mac = probed.mac.or(earlier.mac);
-    probed.vendor = probed.vendor.take().or(earlier.vendor);
-}
-
 #[cfg(test)]
 mod tests {
     use hotaru_scan::history::Seen;
@@ -342,8 +331,8 @@ mod tests {
 
     use super::*;
 
-    fn ip(last: u8) -> Ipv4Addr {
-        Ipv4Addr::new(10, 0, 0, last)
+    fn ip(last: u8) -> IpAddr {
+        IpAddr::from([10, 0, 0, last])
     }
 
     fn up(last: u8, rtt: f32) -> ScanEvent {
@@ -366,6 +355,7 @@ mod tests {
                 .iter()
                 .map(|&last| Seen {
                     ip: ip(last),
+                    ipv6: Vec::new(),
                     mac: None,
                     name: Some(format!("host-{last}")),
                     ports: vec![],
@@ -478,6 +468,7 @@ mod tests {
     fn seen(last: u8, mac: Option<Mac>, ports: &[u16]) -> Seen {
         Seen {
             ip: ip(last),
+            ipv6: Vec::new(),
             mac,
             name: Some(format!("host-{last}")),
             ports: ports.to_vec(),
