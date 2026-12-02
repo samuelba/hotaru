@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/samuelba/hotaru/compare/v0.2.0...v0.2.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **desktop:** end the launch's busy cursor with its activation token (@samuelba) ([305c99b](https://github.com/samuelba/hotaru/commit/305c99b183305aa34cbb15985351a9cbcc9ea1c6))
+
 ## [0.2.0](https://github.com/samuelba/hotaru/compare/v0.1.0...v0.2.0) (2026-12-02)
 
 
