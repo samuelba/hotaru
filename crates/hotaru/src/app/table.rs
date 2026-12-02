@@ -7,7 +7,7 @@ use hotaru_ui::icon::Icon;
 use hotaru_ui::widget::primary_button;
 use hotaru_ui::{GLOW, Palette, radius, space};
 use iced::widget::space as spacer;
-use iced::widget::{button, center, column, container, row, scrollable, svg, text};
+use iced::widget::{button, center, column, container, row, scrollable, svg, text, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use super::scan::SortKey;
@@ -224,7 +224,7 @@ fn row_view<'a>(app: &'a App, host: &'a Host, index: usize) -> Element<'a, Messa
                 width,
                 false,
             ),
-            Column::Ports => cell(ports_text(host), tone, width, true),
+            Column::Ports => ports_cell(palette, host, change, tone, width),
             Column::Services => cell(
                 host.open
                     .iter()
@@ -289,9 +289,38 @@ fn name_cell<'a>(
     .align_y(Alignment::Center);
     if let Some(change) = change {
         let (label, tone) = change_badge(palette, change);
-        content = content.push(style::badge(label, tone));
+        let badge = style::badge(label, tone);
+        content = content.push(match port_change(change) {
+            Some(note) => tooltip(
+                badge,
+                container(text(note).size(12))
+                    .padding([space::XS, space::S])
+                    .style(style::card(palette)),
+                tooltip::Position::Bottom,
+            )
+            .into(),
+            None => badge,
+        });
     }
     container(content).width(width).clip(true).into()
+}
+
+/// Which ports opened and closed, like "Opened 443 · Closed 22".
+pub fn port_change(change: &Change) -> Option<String> {
+    let Change::Ports { opened, closed } = change else {
+        return None;
+    };
+    let list = |verb: &str, ports: &[u16]| {
+        (!ports.is_empty()).then(|| {
+            let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+            format!("{verb} {}", ports.join(" "))
+        })
+    };
+    let parts: Vec<String> = [list("Opened", opened), list("Closed", closed)]
+        .into_iter()
+        .flatten()
+        .collect();
+    Some(parts.join(" · "))
 }
 
 pub fn change_badge(palette: Palette, change: &Change) -> (&'static str, Color) {
@@ -333,17 +362,54 @@ fn ping_color(palette: Palette, host: &Host) -> Color {
     }
 }
 
-fn ports_text(host: &Host) -> String {
+/// The first few open ports, and how many more there are.
+fn shown_ports(host: &Host) -> (Vec<u16>, usize) {
     const SHOWN: usize = 5;
-    let mut ports: Vec<String> = host
-        .open_ports()
-        .take(SHOWN)
-        .map(|port| port.to_string())
+    (
+        host.open_ports().take(SHOWN).collect(),
+        host.open.len().saturating_sub(SHOWN),
+    )
+}
+
+/// The first few open ports, the ones opened since the scan compared with in green.
+fn ports_cell<'a>(
+    palette: Palette,
+    host: &Host,
+    change: Option<&Change>,
+    tone: Color,
+    width: Length,
+) -> Element<'a, Message> {
+    let opened: &[u16] = match change {
+        Some(Change::Ports { opened, .. }) => opened,
+        _ => &[],
+    };
+    let port = |label: String, color: Color| {
+        text(label)
+            .size(13)
+            .color(color)
+            .font(style::MONO)
+            .wrapping(text::Wrapping::None)
+            .into()
+    };
+    let (shown, more) = shown_ports(host);
+    let mut ports: Vec<Element<'a, Message>> = shown
+        .into_iter()
+        .map(|number| {
+            let color = if opened.contains(&number) {
+                palette.success
+            } else {
+                tone
+            };
+            port(number.to_string(), color)
+        })
         .collect();
-    if host.open.len() > SHOWN {
-        ports.push(format!("+{}", host.open.len() - SHOWN));
+    if more > 0 {
+        ports.push(port(format!("+{more}"), tone));
     }
-    ports.join(" ")
+    container(row(ports).spacing(space::S))
+        .width(width)
+        .clip(true)
+        .into()
 }
 
 fn empty(app: &App) -> Element<'_, Message> {
@@ -415,7 +481,21 @@ mod tests {
             open: vec![21, 22, 80, 139, 443, 445, 5000],
             filtered: vec![],
         });
-        assert_eq!(ports_text(&host), "21 22 80 139 443 +2");
+        assert_eq!(shown_ports(&host), (vec![21, 22, 80, 139, 443], 2));
+    }
+
+    #[test]
+    fn port_changes_read_well() {
+        let change = |opened: Vec<u16>, closed: Vec<u16>| Change::Ports { opened, closed };
+        assert_eq!(
+            port_change(&change(vec![443], vec![22, 80])).as_deref(),
+            Some("Opened 443 · Closed 22 80")
+        );
+        assert_eq!(
+            port_change(&change(vec![], vec![22])).as_deref(),
+            Some("Closed 22")
+        );
+        assert_eq!(port_change(&Change::Gone), None);
     }
 
     #[test]

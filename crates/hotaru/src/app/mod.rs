@@ -97,6 +97,8 @@ pub enum Message {
     UseRange(usize),
     RemoveRange(String),
     ShowPast(usize),
+    /// Compare the past scan on screen with this one of the history, or stop if it already is.
+    CompareWith(usize),
     ClearHistory,
     BackToLive,
     RangeNameEdited(String),
@@ -350,9 +352,10 @@ impl App {
                 if let Some(snapshot) = self.history.get(index).cloned() {
                     self.stop();
                     self.select(None);
-                    self.results = Results::past(&snapshot);
+                    self.results = Results::past(&snapshot, None);
                 }
             }
+            Message::CompareWith(index) => self.compare_with(index),
             Message::ClearHistory => {
                 self.card = None;
                 self.history = Vec::new();
@@ -533,6 +536,33 @@ impl App {
                 .unwrap_or_default();
             self.results.finish(elapsed, true);
         }
+    }
+
+    /// Shows the newer of the past scan on screen and `index`, compared with the older one.
+    /// Only scans of the same targets are compared: elsewhere every host would seem new or gone.
+    fn compare_with(&mut self, index: usize) {
+        let Some(other) = self.history.get(index) else {
+            return;
+        };
+        let Some(shown) = self
+            .history
+            .iter()
+            .find(|snapshot| Some(snapshot.taken) == self.results.past)
+        else {
+            return;
+        };
+        if other.targets != shown.targets {
+            return;
+        }
+        let results = if self.results.previous.as_ref().map(|s| s.taken) == Some(other.taken) {
+            Results::past(shown, None)
+        } else if other.taken < shown.taken {
+            Results::past(shown, Some(other))
+        } else {
+            Results::past(other, Some(shown))
+        };
+        self.select(None);
+        self.results = results;
     }
 
     /// Keeps the finished scan in the history and notes who was seen.

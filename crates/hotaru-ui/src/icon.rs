@@ -57,6 +57,7 @@ icons! {
     Power => "power",
     Activity => "activity",
     History => "history",
+    Compare => "arrow-left-right",
     Delete => "trash-2",
     Plus => "plus",
     Left => "chevron-left",

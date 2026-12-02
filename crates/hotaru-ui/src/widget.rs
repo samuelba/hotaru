@@ -54,6 +54,17 @@ pub fn small_icon_button<'a, Message: Clone + 'a>(
     square_button(icon, label, palette, false, on_press, SMALL, SMALL_ICON)
 }
 
+/// A small square button with an icon, highlighted while `active`.
+pub fn small_icon_toggle<'a, Message: Clone + 'a>(
+    icon: Icon,
+    label: &'a str,
+    palette: Palette,
+    active: bool,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
+    square_button(icon, label, palette, active, on_press, SMALL, SMALL_ICON)
+}
+
 fn square_button<'a, Message: Clone + 'a>(
     icon: Icon,
     label: &'a str,
