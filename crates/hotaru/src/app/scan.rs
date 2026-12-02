@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-use hotaru_scan::history::{self, Change, Snapshot};
+use hotaru_scan::history::{self, Change, Seen, Snapshot};
 use hotaru_scan::{Host, ScanEvent, Warning};
 use indexmap::IndexMap;
 
@@ -65,7 +65,7 @@ pub struct Results {
     pub cancelled: bool,
     pub icmp_unavailable: bool,
     pub unresolved: Vec<String>,
-    /// The last scan of the same targets, to compare with.
+    /// The scan to compare with: the last one of the same targets, or one picked in the history.
     pub previous: Option<Snapshot>,
     pub changes: BTreeMap<Ipv4Addr, Change>,
     /// A past scan shown from the history, taken at this time.
@@ -84,14 +84,15 @@ impl Results {
         }
     }
 
-    /// The hosts a past scan found, to look at again.
-    pub fn past(snapshot: &Snapshot) -> Self {
+    /// The hosts a past scan found, to look at again, compared with an earlier scan if given.
+    pub fn past(snapshot: &Snapshot, baseline: Option<&Snapshot>) -> Self {
         let hosts = snapshot
             .hosts
             .iter()
             .map(|seen| {
                 let mut host = Host::new(seen.ip);
                 host.alive = true;
+                host.ping = seen.ping;
                 host.mac = seen.mac;
                 host.vendor = seen
                     .mac
@@ -109,15 +110,18 @@ impl Results {
                 (seen.ip, host)
             })
             .collect();
-        Self {
+        let mut results = Self {
             hosts,
             targets: snapshot.targets.clone(),
             ports: snapshot.ports.clone(),
             total: snapshot.hosts.len() as u64,
             probed: snapshot.hosts.len() as u64,
             past: Some(snapshot.taken),
+            previous: baseline.cloned(),
             ..Self::default()
-        }
+        };
+        results.compare();
+        results
     }
 
     pub fn apply(&mut self, event: ScanEvent) {
@@ -169,25 +173,50 @@ impl Results {
         self.running = false;
         self.elapsed = elapsed;
         self.cancelled = cancelled;
-        if cancelled {
-            return;
+        if !cancelled {
+            self.compare();
         }
-        if let Some(previous) = &self.previous {
-            let now = self.snapshot(0);
-            self.changes = history::diff(previous, &now);
-            // Hosts that went away stay in the list, so the user sees what is missing.
-            for (ip, change) in &self.changes {
-                if *change == Change::Gone
-                    && let Some(seen) = previous.hosts.iter().find(|seen| seen.ip == *ip)
-                {
-                    let host = self.hosts.entry(*ip).or_insert_with(|| Host::new(*ip));
-                    host.mac = host.mac.or(seen.mac);
-                    if host.hostname.is_none() {
-                        host.hostname.clone_from(&seen.name);
-                    }
+    }
+
+    /// Tells what changed since `previous`. Hosts that went away stay in the list, so the user
+    /// sees what is missing; their old ports are only in `previous`, not counted as open now.
+    fn compare(&mut self) {
+        let Some(previous) = &self.previous else {
+            return;
+        };
+        let now = self.snapshot(0);
+        self.changes = history::diff(previous, &now);
+        for (ip, change) in &self.changes {
+            if *change == Change::Gone
+                && let Some(seen) = previous.hosts.iter().find(|seen| seen.ip == *ip)
+            {
+                let host = self.hosts.entry(*ip).or_insert_with(|| Host::new(*ip));
+                host.mac = host.mac.or(seen.mac);
+                if host.vendor.is_none() {
+                    host.vendor = host
+                        .mac
+                        .and_then(hotaru_scan::oui::vendor)
+                        .map(str::to_owned);
+                }
+                if host.hostname.is_none() {
+                    host.hostname.clone_from(&seen.name);
                 }
             }
         }
+    }
+
+    /// The host as the compared scan saw it: at the same address, or where it moved from.
+    pub fn before(&self, ip: Ipv4Addr) -> Option<&Seen> {
+        let at = match self.changes.get(&ip) {
+            Some(Change::Moved { from }) => *from,
+            Some(Change::New) | None => return None,
+            Some(_) => ip,
+        };
+        self.previous
+            .as_ref()?
+            .hosts
+            .iter()
+            .find(|seen| seen.ip == at)
     }
 
     pub fn snapshot(&self, taken: i64) -> Snapshot {
@@ -340,6 +369,7 @@ mod tests {
                     mac: None,
                     name: Some(format!("host-{last}")),
                     ports: vec![],
+                    ping: None,
                 })
                 .collect(),
         }
@@ -429,10 +459,95 @@ mod tests {
 
     #[test]
     fn past_scans_come_back_as_hosts() {
-        let results = Results::past(&previous(&[1, 5]));
+        let results = Results::past(&previous(&[1, 5]), None);
         assert_eq!(results.hosts.len(), 2);
         assert!(results.hosts[&ip(5)].alive);
         assert_eq!(results.past, Some(1));
         assert!(!results.running);
+    }
+
+    #[test]
+    fn past_scans_keep_their_ping() {
+        let mut live = Results::new("10.0.0.0/24".to_owned(), "common".to_owned(), None);
+        live.apply(up(7, 3.5));
+        let past = Results::past(&live.snapshot(1), None);
+        let ping = past.hosts[&ip(7)].ping.expect("the ping is kept");
+        assert!((ping.rtt_ms - 3.5).abs() < f32::EPSILON);
+    }
+
+    fn seen(last: u8, mac: Option<Mac>, ports: &[u16]) -> Seen {
+        Seen {
+            ip: ip(last),
+            mac,
+            name: Some(format!("host-{last}")),
+            ports: ports.to_vec(),
+            ping: None,
+        }
+    }
+
+    fn taken(at: i64, hosts: Vec<Seen>) -> Snapshot {
+        Snapshot {
+            taken: at,
+            hosts,
+            ..previous(&[])
+        }
+    }
+
+    #[test]
+    fn a_past_scan_compared_with_an_earlier_one_tells_what_changed() {
+        let synology = Mac([0, 0x11, 0x32, 1, 2, 3]);
+        let roamer = Mac([0, 0, 0, 0, 0, 9]);
+        let before = taken(
+            1,
+            vec![
+                seen(1, None, &[22, 80]),
+                seen(2, Some(synology), &[445]),
+                seen(3, Some(roamer), &[]),
+            ],
+        );
+        let after = taken(
+            2,
+            vec![
+                seen(1, None, &[80, 443]),
+                seen(8, Some(roamer), &[]),
+                seen(9, None, &[]),
+            ],
+        );
+        let results = Results::past(&after, Some(&before));
+        assert_eq!(
+            results.changes.get(&ip(1)),
+            Some(&Change::Ports {
+                opened: vec![443],
+                closed: vec![22]
+            })
+        );
+        assert_eq!(
+            results.changes.get(&ip(8)),
+            Some(&Change::Moved { from: ip(3) })
+        );
+        assert_eq!(results.changes.get(&ip(9)), Some(&Change::New));
+        assert_eq!(results.changes.get(&ip(2)), Some(&Change::Gone));
+
+        let gone = &results.hosts[&ip(2)];
+        assert!(!gone.alive);
+        assert_eq!(gone.vendor.as_deref(), Some("Synology"));
+        assert_eq!(gone.hostname.as_deref(), Some("host-2"));
+        assert!(gone.open.is_empty(), "old ports are not open now");
+        assert_eq!(results.count(Filter::OpenPorts), 1);
+
+        assert_eq!(
+            results.before(ip(2)).map(|seen| seen.ports.clone()),
+            Some(vec![445])
+        );
+        assert_eq!(results.before(ip(8)).map(|seen| seen.ip), Some(ip(3)));
+        assert_eq!(results.before(ip(1)).map(|seen| seen.ip), Some(ip(1)));
+        assert!(results.before(ip(9)).is_none());
+    }
+
+    #[test]
+    fn a_past_scan_alone_has_no_changes() {
+        let results = Results::past(&previous(&[1, 5]), None);
+        assert!(results.changes.is_empty());
+        assert!(results.before(ip(1)).is_none());
     }
 }

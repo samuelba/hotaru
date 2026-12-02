@@ -12,6 +12,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
+use super::scan::Results;
 use super::updates::{Event, State};
 use super::{App, Card, Message, SEARCH, TARGETS, cards, detail, options, sidebar, style, table};
 use crate::storage::settings::{Filter, Ports};
@@ -361,11 +362,7 @@ impl App {
             banners = banners.push(banner(
                 Icon::History,
                 palette.warning,
-                format!(
-                    "A past scan of {} from {}. Names and ports are as they were then.",
-                    self.results.targets,
-                    date(taken)
-                ),
+                past_note(&self.results, taken),
                 vec![secondary_button("Back", palette, Message::BackToLive)],
             ));
         }
@@ -480,7 +477,7 @@ impl App {
                 seconds(elapsed)
             )
         } else if let Some(taken) = results.past {
-            format!("Scan from {} · {alive} up", date(taken))
+            format!("Scan from {} · {alive} up{}", date(taken), changes(results))
         } else if results.cancelled {
             format!(
                 "Stopped after {} · {} of {} scanned · {alive} up",
@@ -489,20 +486,49 @@ impl App {
                 results.total
             )
         } else if results.total > 0 {
-            let changes = match results.changes.len() {
-                0 if results.previous.is_some() => " · nothing changed".to_owned(),
-                0 => String::new(),
-                1 => " · 1 change".to_owned(),
-                n => format!(" · {n} changes"),
-            };
             format!(
-                "{} scanned in {} · {alive} up{changes}",
+                "{} scanned in {} · {alive} up{}",
                 hosts(results.total),
-                seconds(results.elapsed)
+                seconds(results.elapsed),
+                changes(results)
             )
         } else {
             "Ready · F5 scans, ↑↓ pick a host, Ctrl+F searches".to_owned()
         }
+    }
+}
+
+/// How many hosts changed since the scan compared with, if there is one.
+fn changes(results: &Results) -> String {
+    let Some(previous) = &results.previous else {
+        return String::new();
+    };
+    let since = if results.past.is_some() {
+        format!(" since {}", date(previous.taken))
+    } else {
+        String::new()
+    };
+    match results.changes.len() {
+        0 => format!(" · nothing changed{since}"),
+        1 => format!(" · 1 change{since}"),
+        n => format!(" · {n} changes{since}"),
+    }
+}
+
+/// What the banner over a past scan says: when it was taken and what it is compared with.
+fn past_note(results: &Results, taken: i64) -> String {
+    let shown = format!("A past scan of {} from {}", results.targets, date(taken));
+    match &results.previous {
+        Some(previous) if previous.ports != results.ports => format!(
+            "{shown}, compared with the scan from {}. Ports are not compared: the scans tried \
+             different port lists.",
+            date(previous.taken)
+        ),
+        Some(previous) => format!(
+            "{shown}, compared with the scan from {}.",
+            date(previous.taken)
+        ),
+        None => format!("{shown}. Names and ports are as they were then."),
     }
 }
 

@@ -142,6 +142,7 @@ fn demo(palette: Palette) -> App {
             mac: Some(Mac([1, 2, 3, 4, 5, 6])),
             name: Some("old-laptop".to_owned()),
             ports: vec![],
+            ping: None,
         }],
     };
     app.history = vec![previous.clone()];
@@ -248,6 +249,7 @@ fn every_card_draws() {
         (Card::About, "about"),
         (Card::SaveRange, "save-range"),
         (Card::ConfirmLarge(65_534), "confirm"),
+        (Card::ConfirmClearHistory, "confirm-clear-history"),
         (Card::Notice, "notice"),
     ] {
         app.card = Some(card);
@@ -289,4 +291,43 @@ fn an_empty_window_invites_a_scan() {
     app.results = Results::default();
     app.selected = None;
     render(&app, "empty");
+}
+
+#[test]
+fn two_past_scans_draw_compared() {
+    let mut app = demo(Palette::DARK);
+    let after = app.results.snapshot(1_764_680_000);
+    let mut before = Snapshot {
+        taken: 1_764_590_000,
+        hosts: after
+            .hosts
+            .iter()
+            .filter(|seen| seen.ip != ip(88))
+            .cloned()
+            .collect(),
+        ..after.clone()
+    };
+    before.hosts.push(Seen {
+        ip: ip(31),
+        mac: Some(Mac([0x00, 0x11, 0x32, 4, 5, 6])),
+        name: Some("old-nas".to_owned()),
+        ports: vec![22, 445, 5000],
+        ping: Some(hotaru_scan::host::Ping {
+            sent: 2,
+            received: 2,
+            rtt_ms: 1.4,
+            ..hotaru_scan::host::Ping::default()
+        }),
+    });
+    if let Some(nas) = before.hosts.iter_mut().find(|seen| seen.ip == ip(10)) {
+        nas.ports.retain(|&port| port != 443);
+        nas.ports.push(8080);
+    }
+    app.history = vec![before, after];
+    let _ = app.update(super::Message::ShowPast(1));
+    let _ = app.update(super::Message::CompareWith(0));
+    let _ = app.update(super::Message::Select(ip(31)));
+    render(&app, "compare-gone");
+    let _ = app.update(super::Message::Select(ip(10)));
+    render(&app, "compare-ports");
 }

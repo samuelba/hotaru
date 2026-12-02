@@ -14,6 +14,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::host::{Host, HostPatch, Mac};
+use crate::neighbours::{self, Arp, Neighbour};
 use crate::ports::{self, PortSet};
 use crate::probe::{self, Method, Pinger};
 use crate::targets::{Target, Targets};
@@ -101,6 +102,9 @@ const DISCOVERY_WINDOW: Duration = Duration::from_secs(4);
 const NAME_TIMEOUT: Duration = Duration::from_secs(4);
 const NETBIOS_TIMEOUT: Duration = Duration::from_millis(1500);
 const SERVICE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long Linux takes by default to check an old neighbour entry once traffic flows: a
+/// 5 s delay, then 3 unicast ARP probes 1 s apart.
+const ARP_VERDICT: Duration = Duration::from_secs(9);
 
 /// Runs a scan as a stream of events. The scan starts on the first poll, so the stream must be
 /// polled from a tokio runtime, and stops when `cancel` fires or the stream is dropped.
@@ -275,6 +279,7 @@ async fn probe_host(context: Arc<Context>, ip: Ipv4Addr) -> Host {
     };
     let knock =
         async { options.method.uses_tcp() && probe::knock(ip, timeout, &context.sockets).await };
+    let began = Instant::now();
     let (ping, knocked) = tokio::join!(ping, knock);
     let mut host = Host::new(ip);
     if let Some(ping) = ping {
@@ -283,14 +288,14 @@ async fn probe_host(context: Arc<Context>, ip: Ipv4Addr) -> Host {
     if knocked {
         host.apply(HostPatch::Seen);
     }
-    // A complete neighbour entry means the host answered ARP, even if it ignored the rest.
     let own = context.own.iter().find(|(address, _)| *address == ip);
     let mac = match own {
         Some((_, mac)) => {
             host.apply(HostPatch::Seen);
             *mac
         }
-        None => context.neighbours.get(ip),
+        None if host.alive => context.neighbours.lookup(ip).map(|entry| entry.mac),
+        None => context.neighbours.answered(ip, began + ARP_VERDICT).await,
     };
     if let Some(mac) = mac {
         host.apply(HostPatch::Mac {
@@ -369,26 +374,34 @@ impl<T> Drop for AbortOnDrop<T> {
 
 /// The kernel's neighbour table, read at most a few times a second however many hosts ask.
 #[derive(Default)]
-struct Neighbours(Mutex<Option<Snapshot>>);
-
-type Snapshot = (Instant, Vec<(Ipv4Addr, Mac)>);
+struct Neighbours(Mutex<Option<(Instant, Vec<Neighbour>)>>);
 
 impl Neighbours {
     const FRESH: Duration = Duration::from_millis(250);
 
-    fn get(&self, ip: Ipv4Addr) -> Option<Mac> {
+    fn lookup(&self, ip: Ipv4Addr) -> Option<Neighbour> {
         let mut table = self.0.lock().ok()?;
         if table
             .as_ref()
             .is_none_or(|(read, _)| read.elapsed() > Self::FRESH)
         {
-            *table = Some((Instant::now(), probe::neighbours()));
+            *table = Some((Instant::now(), neighbours::table()));
         }
-        table
-            .as_ref()?
-            .1
-            .iter()
-            .find_map(|(address, mac)| (*address == ip).then_some(*mac))
+        neighbours::lookup(&table.as_ref()?.1, ip)
+    }
+
+    /// The hardware address of a host that answered ARP, which some do while ignoring the rest.
+    /// An entry left from before is only believed once the kernel has checked it again, which
+    /// it does a few seconds after the probes sent traffic its way.
+    async fn answered(&self, ip: Ipv4Addr, deadline: Instant) -> Option<Mac> {
+        loop {
+            let entry = self.lookup(ip)?;
+            match entry.arp {
+                Arp::Answered => return Some(entry.mac),
+                Arp::Pending if Instant::now() < deadline => tokio::time::sleep(Self::FRESH).await,
+                Arp::Pending | Arp::Silent => return None,
+            }
+        }
     }
 }
 

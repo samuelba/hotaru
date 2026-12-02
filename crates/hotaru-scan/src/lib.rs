@@ -7,6 +7,7 @@ pub mod export;
 pub mod history;
 pub mod host;
 pub mod interfaces;
+pub mod neighbours;
 pub mod oui;
 pub mod ports;
 pub mod probe;

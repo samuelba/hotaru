@@ -2,6 +2,7 @@
 //! open, copy, wake or keep pinging it.
 
 use hotaru_scan::device::{self, Kind};
+use hotaru_scan::history::Change;
 use hotaru_scan::host::{Service, Tls};
 use hotaru_scan::{Host, ports};
 use hotaru_ui::icon::Icon;
@@ -68,8 +69,13 @@ pub fn view<'a>(app: &'a App, host: &'a Host) -> Element<'a, Message> {
     let mut body = column![top, label].spacing(space::M);
     body = body.push(actions(app, host, mac));
     body = body.push(facts(app, host, mac));
-    if !host.open.is_empty() || !host.filtered.is_empty() {
-        body = body.push(services(palette, host));
+    if let Some(before) = before(app, host) {
+        body = body.push(before);
+    }
+    let change = app.results.changes.get(&host.ip);
+    let rows = port_rows(host.open_ports(), change);
+    if !rows.is_empty() || !host.filtered.is_empty() {
+        body = body.push(services(app, host, &rows));
     }
     if let Some(mdns) = &host.mdns
         && !mdns.services.is_empty()
@@ -235,22 +241,112 @@ fn facts<'a>(app: &'a App, host: &'a Host, mac: Option<hotaru_scan::Mac>) -> Ele
     group(palette, "Details", rows.collect())
 }
 
-fn services(palette: Palette, host: &Host) -> Element<'_, Message> {
-    let mut items: Vec<Element<'_, Message>> = Vec::new();
-    for open in &host.open {
-        let name = ports::service_name(open.port).unwrap_or("");
-        let mut entry = column![
-            row![
-                text(open.port.to_string())
-                    .size(13)
-                    .font(style::MONO)
-                    .width(56),
-                text(name).size(13).style(style::muted(palette)),
-            ]
-            .spacing(space::S)
-        ]
-        .spacing(2);
-        if let Some(service) = &open.service {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PortState {
+    Open,
+    /// Open now, closed in the scan compared with.
+    New,
+    /// Open in the scan compared with, closed now.
+    Closed,
+}
+
+/// The open ports and the ones that closed since the scan compared with, in port order.
+fn port_rows(
+    open: impl IntoIterator<Item = u16>,
+    change: Option<&Change>,
+) -> Vec<(u16, PortState)> {
+    let (opened, closed): (&[u16], &[u16]) = match change {
+        Some(Change::Ports { opened, closed }) => (opened, closed),
+        _ => (&[], &[]),
+    };
+    let mut rows: Vec<(u16, PortState)> = open
+        .into_iter()
+        .map(|port| {
+            let state = if opened.contains(&port) {
+                PortState::New
+            } else {
+                PortState::Open
+            };
+            (port, state)
+        })
+        .chain(closed.iter().map(|&port| (port, PortState::Closed)))
+        .collect();
+    rows.sort_by_key(|&(port, _)| port);
+    rows
+}
+
+/// A port and the service usually behind it, muted when it is not open now.
+fn port_line<'a>(palette: Palette, port: u16, open: bool) -> iced::widget::Row<'a, Message> {
+    let tone = if open { palette.text } else { palette.muted };
+    row![
+        text(port.to_string())
+            .size(13)
+            .font(style::MONO)
+            .color(tone)
+            .width(56),
+        text(ports::service_name(port).unwrap_or(""))
+            .size(13)
+            .style(style::muted(palette)),
+    ]
+    .spacing(space::S)
+    .align_y(Alignment::Center)
+}
+
+/// How the host was in the scan compared with, when it came, went or moved since.
+fn before<'a>(app: &'a App, host: &Host) -> Option<Element<'a, Message>> {
+    let palette = app.palette;
+    let previous = app.results.previous.as_ref()?;
+    let note = |line: String| -> Element<'a, Message> {
+        text(line).size(12).style(style::muted(palette)).into()
+    };
+    let items = match app.results.changes.get(&host.ip)? {
+        Change::New => vec![note("It was not there.".to_owned())],
+        Change::Moved { from } => vec![note(format!("It was at {from}."))],
+        Change::Gone => {
+            let seen = app.results.before(host.ip)?;
+            let ping = seen
+                .ping
+                .filter(|ping| ping.received > 0)
+                .map(|ping| format!(" in {:.1} ms", ping.rtt_ms))
+                .unwrap_or_default();
+            let mut items = vec![note(if seen.ports.is_empty() {
+                format!("It answered{ping}, with no open ports.")
+            } else {
+                format!("It answered{ping}, with these ports open:")
+            })];
+            items.extend(
+                seen.ports
+                    .iter()
+                    .map(|&port| port_line(palette, port, false).into()),
+            );
+            items
+        }
+        Change::Ports { .. } => return None,
+    };
+    Some(group(
+        palette,
+        &format!("In the scan from {}", view::date(previous.taken)),
+        items,
+    ))
+}
+
+fn services<'a>(app: &'a App, host: &'a Host, rows: &[(u16, PortState)]) -> Element<'a, Message> {
+    let palette = app.palette;
+    let mut items: Vec<Element<'a, Message>> = Vec::new();
+    for &(port, state) in rows {
+        let mut line = port_line(palette, port, state != PortState::Closed);
+        match state {
+            PortState::Open => {}
+            PortState::New => line = line.push(style::badge("New", palette.success)),
+            PortState::Closed => line = line.push(style::badge("Closed", palette.danger)),
+        }
+        let mut entry = column![line].spacing(2);
+        let service = host
+            .open
+            .iter()
+            .find(|open| open.port == port)
+            .and_then(|open| open.service.as_ref());
+        if let Some(service) = service {
             for line in service_lines(service) {
                 entry = entry.push(
                     row![text("").width(56), text(line).size(12).width(Length::Fill)]
@@ -280,7 +376,26 @@ fn services(palette: Palette, host: &Host) -> Element<'_, Message> {
             .into(),
         );
     }
-    group(palette, "Open ports", items)
+    let count = |wanted: PortState| rows.iter().filter(|(_, state)| *state == wanted).count();
+    let mut title = "Open ports".to_owned();
+    if let Some(previous) = &app.results.previous {
+        let (new, closed) = (count(PortState::New), count(PortState::Closed));
+        let mut parts = Vec::new();
+        if new > 0 {
+            parts.push(format!("{new} new"));
+        }
+        if closed > 0 {
+            parts.push(format!("{closed} closed"));
+        }
+        if !parts.is_empty() {
+            title = format!(
+                "{title} · {} since {}",
+                parts.join(", "),
+                view::date(previous.taken)
+            );
+        }
+    }
+    group(palette, &title, items)
 }
 
 fn service_lines(service: &Service) -> Vec<String> {
@@ -336,7 +451,7 @@ fn expiry(palette: Palette, tls: &Tls) -> (String, iced::Color) {
 
 fn group<'a>(
     palette: Palette,
-    title: &'a str,
+    title: &str,
     items: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     column![
@@ -483,6 +598,25 @@ mod tests {
         assert_eq!(summary(&live), "No answer to 2 pings");
         live.samples.extend([Some(2.0), Some(4.0)]);
         assert_eq!(summary(&live), "4.0 ms now · 3.0 ms on average · 2 lost");
+    }
+
+    #[test]
+    fn opened_and_closed_ports_are_listed_in_port_order() {
+        let change = Change::Ports {
+            opened: vec![443],
+            closed: vec![22, 8080],
+        };
+        assert_eq!(
+            port_rows([80, 443], Some(&change)),
+            [
+                (22, PortState::Closed),
+                (80, PortState::Open),
+                (443, PortState::New),
+                (8080, PortState::Closed),
+            ]
+        );
+        assert_eq!(port_rows([80], None), [(80, PortState::Open)]);
+        assert!(port_rows([], Some(&Change::Gone)).is_empty());
     }
 
     #[test]
