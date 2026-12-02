@@ -31,8 +31,9 @@ fn main() -> anyhow::Result<()> {
 
 /// Raises the running window, or opens one.
 fn open() -> anyhow::Result<()> {
-    if runtime::block_on(desktop::ipc::hand_over(None))? {
+    let token = desktop::activation::from_env();
+    if runtime::block_on(desktop::ipc::hand_over(None, token.as_deref()))? {
         return Ok(());
     }
-    app::run().map_err(anyhow::Error::from)
+    app::run(token).map_err(anyhow::Error::from)
 }

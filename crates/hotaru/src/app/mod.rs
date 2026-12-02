@@ -30,7 +30,7 @@ use iced::{Subscription, Task, Theme, window};
 use tokio_util::sync::CancellationToken;
 
 use crate::desktop::ipc::Request;
-use crate::desktop::{appearance, ipc, open, portal};
+use crate::desktop::{activation, appearance, ipc, open, portal};
 use crate::storage::history;
 use crate::storage::inventory::Inventory;
 use crate::storage::ranges::{self, Range};
@@ -43,8 +43,16 @@ const SEARCH: &str = "search";
 const TARGETS: &str = "targets";
 const LIVE_PING_SAMPLES: usize = 60;
 
-pub fn run() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
+/// Opens the window, activated with the launcher's `token` so the launch is seen as done.
+pub fn run(token: Option<String>) -> iced::Result {
+    let boot = move || {
+        let (app, task) = App::new();
+        let raised = token
+            .clone()
+            .map_or_else(Task::none, |token| raise(Some(token)));
+        (app, Task::batch([task, raised]))
+    };
+    iced::application(boot, App::update, App::view)
         .title(App::title)
         .theme(App::theme)
         .subscription(App::subscription)
@@ -59,6 +67,23 @@ pub fn run() -> iced::Result {
             ..window::Settings::default()
         })
         .run()
+}
+
+/// Brings the window to the front. On Wayland that takes the activation `token` of whatever the
+/// user clicked; without one, or when it cannot be used, the window asks for focus itself.
+fn raise(token: Option<String>) -> Task<Message> {
+    window::latest().and_then(move |id| match token.clone() {
+        Some(token) => {
+            window::run(id, move |window| activation::activate(window, &token)).then(move |done| {
+                if done {
+                    Task::none()
+                } else {
+                    window::gain_focus(id)
+                }
+            })
+        }
+        None => window::gain_focus(id),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -458,15 +483,10 @@ impl App {
                 self.settings.save();
                 self.restyle();
             }
-            Message::Ipc(Request::Present) => {
-                return window::latest().and_then(window::gain_focus);
-            }
+            Message::Ipc(Request::Present(token)) => return raise(token),
             Message::Ipc(Request::Scan(targets)) => {
                 self.set_targets(targets);
-                return Task::batch([
-                    window::latest().and_then(window::gain_focus),
-                    self.scan(false),
-                ]);
+                return Task::batch([raise(None), self.scan(false)]);
             }
             Message::SystemScheme(scheme) => {
                 self.system_scheme = Some(scheme);

@@ -1590,6 +1590,9 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "zbus",
 ]
 
