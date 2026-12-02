@@ -50,7 +50,7 @@ impl Default for Options {
             method: Method::Both,
             ping_count: 2,
             ping_timeout_ms: 1000,
-            port_timeout_ms: 800,
+            port_timeout_ms: 3000,
             concurrency: 128,
             max_sockets: 512,
             resolve_names: true,

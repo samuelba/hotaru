@@ -15,7 +15,7 @@ use super::{App, Message, style};
 const WIDTH: f32 = 360.0;
 const COUNTS: [u8; 4] = [1, 2, 3, 4];
 const PING_TIMEOUTS: [u32; 5] = [250, 500, 1000, 2000, 3000];
-const PORT_TIMEOUTS: [u32; 5] = [300, 500, 800, 1500, 3000];
+const PORT_TIMEOUTS: [u32; 5] = [800, 1500, 3000, 5000, 10000];
 const CONCURRENCY: [usize; 5] = [32, 64, 128, 256, 512];
 
 pub fn popover(app: &App) -> Element<'_, Message> {
