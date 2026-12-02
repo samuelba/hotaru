@@ -365,3 +365,16 @@ fn two_past_scans_draw_compared() {
     let _ = app.update(super::Message::Select(ip(10)));
     render(&app, "compare-ports");
 }
+
+#[test]
+fn a_long_list_keeps_its_scrollbar_beside_the_rows() {
+    let mut app = demo(Palette::DARK);
+    for last in 100..160 {
+        let mut extra = host(last, 2.0, [2, 0, 0, 0, 0, last], "Espressif");
+        ports(&mut extra, &[80]);
+        app.results.apply(ScanEvent::Probed(Box::new(extra)));
+    }
+    app.selected = None;
+    app.scroll = (0.0, 560.0);
+    render(&app, "long-list");
+}

@@ -8,7 +8,7 @@ use hotaru_ui::widget::primary_button;
 use hotaru_ui::{GLOW, Palette, radius, space};
 use iced::widget::space as spacer;
 use iced::widget::{button, center, column, container, row, scrollable, svg, text, tooltip};
-use iced::{Alignment, Background, Border, Color, Element, Length};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use super::scan::SortKey;
 use super::{App, Message, style};
@@ -24,6 +24,7 @@ const ADDRESS: f32 = 124.0;
 /// Per character of an IPv6 address, in the monospaced font.
 const ADDRESS_CHAR: f32 = 8.3;
 const IPV6_BADGE: f32 = 44.0;
+const SCROLLBAR: f32 = 10.0;
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let palette = app.palette;
@@ -41,13 +42,24 @@ pub fn view(app: &App) -> Element<'_, Message> {
             }
         }
         list = list.push(spacer().height(gap(rows.len() - last)));
-        scrollable(list.padding([0.0, space::XS]))
+        scrollable(list.padding([0.0, space::S]))
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(SCROLLBAR)
+                    .scroller_width(SCROLLBAR)
+                    .spacing(0.0),
+            ))
             .on_scroll(Message::Scrolled)
             .height(Length::Fill)
             .into()
     };
-    container(column![header(app, address), body].spacing(space::XS))
-        .padding(space::XS)
+    let gutter = if overflows(rows.len(), app.scroll.1) {
+        SCROLLBAR
+    } else {
+        0.0
+    };
+    container(column![header(app, address, gutter), body].spacing(space::XS))
+        .padding([space::XS, 0.0])
         .width(Length::Fill)
         .height(Length::Fill)
         .style(style::panel(palette))
@@ -75,6 +87,11 @@ fn gap(rows: usize) -> f32 {
     rows as f32 * ROW
 }
 
+/// Whether the rows are taller than the viewport, so the scrollbar takes its place beside them.
+fn overflows(count: usize, height: f32) -> bool {
+    gap(count) > height
+}
+
 /// The address column grows only for the IPv6 addresses and badges it shows.
 #[allow(clippy::cast_precision_loss)]
 fn address_width(app: &App, rows: &[std::net::IpAddr]) -> f32 {
@@ -88,7 +105,8 @@ fn address_width(app: &App, rows: &[std::net::IpAddr]) -> f32 {
         .fold(ADDRESS, f32::max)
 }
 
-fn header(app: &App, address: f32) -> Element<'_, Message> {
+/// The column titles, with room on the right for the scrollbar when the rows have one.
+fn header(app: &App, address: f32, gutter: f32) -> Element<'_, Message> {
     let palette = app.palette;
     let sortable = |label: &'static str, key: Option<SortKey>, width: Length| {
         let mut content = row![text(label).size(12).wrapping(text::Wrapping::None)]
@@ -132,7 +150,11 @@ fn header(app: &App, address: f32) -> Element<'_, Message> {
         ));
     }
     container(cells)
-        .padding([0.0, space::S + space::XS])
+        .padding(Padding {
+            left: space::S * 2.0,
+            right: space::S * 2.0 + gutter,
+            ..Padding::ZERO
+        })
         .width(Length::Fill)
         .into()
 }
@@ -518,6 +540,13 @@ mod tests {
         assert_eq!(visible(99_999.0, 340.0, 100), (84, 100));
         assert_eq!(visible(f32::MAX, 340.0, 100), (84, 100));
         assert!((gap(3) - 102.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_header_leaves_room_only_for_a_scrollbar_that_is_shown() {
+        assert!(!overflows(10, 340.0));
+        assert!(overflows(11, 340.0));
+        assert!(!overflows(0, 0.0));
     }
 
     #[test]
