@@ -32,10 +32,39 @@ curl -fsSL https://samuelba.dev/hotaru/install.sh | sh -s -- --uninstall
 When `minisign` or `rsign` is installed, the script checks the release's signature before
 installing anything.
 
+### Debian, Ubuntu and Fedora
+
+Install the `.deb` or `.rpm` from the [latest release](https://github.com/samuelba/hotaru/releases/latest).
+It adds Hotaru's apt or dnf repository, so your package manager keeps Hotaru up to date from then
+on. To add the repository without downloading a package first:
+
+```sh
+# Debian 12+, Ubuntu 22.04+
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSLo /etc/apt/keyrings/hotaru.asc https://samuelba.github.io/hotaru/hotaru.asc
+sudo curl -fsSLo /etc/apt/sources.list.d/hotaru.sources https://samuelba.github.io/hotaru/deb/hotaru.sources
+sudo apt update && sudo apt install hotaru
+
+# Fedora
+sudo curl -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-hotaru https://samuelba.github.io/hotaru/hotaru.asc
+sudo curl -fsSLo /etc/yum.repos.d/hotaru.repo https://samuelba.github.io/hotaru/rpm/hotaru.repo
+sudo dnf install hotaru
+```
+
+The repositories' metadata and the `.rpm` files are signed with the key in
+[packaging/repo/hotaru.asc](packaging/repo/hotaru.asc). To stop updates from them, set
+`Enabled: no` in `/etc/apt/sources.list.d/hotaru.sources` or `enabled=0` in
+`/etc/yum.repos.d/hotaru.repo`.
+
+### Pings
+
 Hotaru needs no root. It pings over the unprivileged ICMP socket Linux offers to the groups in
 `net.ipv4.ping_group_range`, which Fedora and Arch open to everyone. Others, Ubuntu among them,
 leave it closed and give `/usr/bin/ping` a capability instead. Where pings are not allowed, Hotaru
-knocks on TCP and UDP ports and reads the ARP table instead, and says so. To allow pings:
+knocks on TCP and UDP ports and reads the ARP table instead, and says so. The `.deb` and `.rpm`
+give `/usr/bin/hotaru` the same capability as `ping`, `CAP_NET_RAW`. The window gives it up at
+once and pings through a small helper process that opens the ping sockets and then gives it up
+too. For the script install, allow pings with:
 
 ```sh
 echo 'net.ipv4.ping_group_range = 0 2147483647' | sudo tee /etc/sysctl.d/60-ping-group.conf
@@ -48,6 +77,9 @@ Hotaru looks for a newer release when it starts and once a day while it runs. Wh
 banner offers **Update**, which installs it in place after checking that the release is signed by
 the release key, then **Restart**. **About Hotaru** checks on request. Turn the daily check off in
 **Settings**. From a terminal, `hotaru self-update` does the same.
+
+Installed from the .deb or .rpm, Hotaru leaves updates to apt or dnf, from the repository the
+package added: the banner offers the command to copy, such as `sudo apt update && sudo apt upgrade`.
 
 ## What it finds
 

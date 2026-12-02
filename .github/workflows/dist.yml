@@ -1,6 +1,6 @@
 name: Dist
 
-# Builds the release tarballs, so packaging breaks show up before a release. The release
+# Builds the release tarballs, .deb and .rpm files, so packaging breaks show up before a release. The release
 # workflow calls this one and uploads the results.
 on:
   pull_request:
@@ -10,6 +10,7 @@ on:
       - crates/hotaru/Cargo.toml
       - packaging/**
       - scripts/package.sh
+      - scripts/check-linux-packages.sh
       - .github/workflows/dist.yml
   workflow_dispatch:
   workflow_call:
@@ -37,8 +38,13 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+      # dpkg-dev lets cargo-deb find the libraries the binary needs; rpm checks the .rpm.
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev dpkg-dev rpm
       - run: ./scripts/package.sh
+      - run: ./scripts/check-linux-packages.sh dist
       - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.arch }}

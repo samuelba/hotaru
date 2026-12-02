@@ -41,3 +41,47 @@ iced_test = "0.14"
 
 [lints]
 workspace = true
+
+[package.metadata.deb]
+name = "hotaru"
+maintainer = "Samuel Bachmann <samuel.bachmann@gmail.com>"
+copyright = "2026, Samuel Bachmann"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+A friendly network scanner for Linux: find the devices on your network, their names, vendors, \
+open ports and services, and wake them with Wake-on-LAN. Pings without root: the package gives \
+the binary CAP_NET_RAW, which it gives up as soon as its ping sockets are open."""
+section = "net"
+priority = "optional"
+# No revision, so the file is hotaru_<version>_<arch>.deb, as the repository expects.
+revision = ""
+# setcap, which the post-install script runs.
+depends = "$auto, libcap2-bin"
+maintainer-scripts = "../../packaging/debian/"
+assets = [
+    ["target/release/hotaru", "usr/bin/", "755"],
+    ["../../packaging/dev.samuelba.Hotaru.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/dev.samuelba.Hotaru.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../packaging/icons/hicolor/scalable/apps/dev.samuelba.Hotaru.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../packaging/icons/hicolor/symbolic/apps/dev.samuelba.Hotaru-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/", "644"],
+    ["../../README.md", "usr/share/doc/hotaru/", "644"],
+    # The apt repository, so the package updates itself. Under /etc they are conffiles: an
+    # upgrade keeps the user's changes, and a purge removes them.
+    ["../../packaging/repo/hotaru.sources", "etc/apt/sources.list.d/", "644"],
+    ["../../packaging/repo/hotaru.asc", "etc/apt/keyrings/", "644"],
+]
+
+[package.metadata.generate-rpm]
+license = "MIT"
+assets = [
+    # CAP_NET_RAW lets Hotaru ping where net.ipv4.ping_group_range does not include the user.
+    { source = "target/release/hotaru", dest = "/usr/bin/hotaru", mode = "755", caps = "cap_net_raw=ep" },
+    { source = "../../packaging/dev.samuelba.Hotaru.desktop", dest = "/usr/share/applications/dev.samuelba.Hotaru.desktop", mode = "644" },
+    { source = "../../packaging/dev.samuelba.Hotaru.metainfo.xml", dest = "/usr/share/metainfo/dev.samuelba.Hotaru.metainfo.xml", mode = "644" },
+    { source = "../../packaging/icons/hicolor/scalable/apps/dev.samuelba.Hotaru.svg", dest = "/usr/share/icons/hicolor/scalable/apps/dev.samuelba.Hotaru.svg", mode = "644" },
+    { source = "../../packaging/icons/hicolor/symbolic/apps/dev.samuelba.Hotaru-symbolic.svg", dest = "/usr/share/icons/hicolor/symbolic/apps/dev.samuelba.Hotaru-symbolic.svg", mode = "644" },
+    { source = "../../README.md", dest = "/usr/share/doc/hotaru/README.md", mode = "644", doc = true },
+    # The dnf repository, so the package updates itself. An upgrade keeps the user's changes.
+    { source = "../../packaging/repo/hotaru.repo", dest = "/etc/yum.repos.d/hotaru.repo", mode = "644", config = "noreplace" },
+    { source = "../../packaging/repo/hotaru.asc", dest = "/etc/pki/rpm-gpg/RPM-GPG-KEY-hotaru", mode = "644", config = "noreplace" },
+]

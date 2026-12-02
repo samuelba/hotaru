@@ -1,0 +1,15 @@
+#!/bin/sh
+# Gives Hotaru CAP_NET_RAW, so it can ping where net.ipv4.ping_group_range leaves the user out,
+# as Ubuntu and Debian do. Hotaru gives the capability up at start; a helper process opens the
+# ping sockets and then gives it up too. dpkg drops file capabilities whenever it replaces the
+# binary, so every upgrade sets it again. Without it Hotaru still works, knocking on ports instead
+# of pinging.
+set -e
+
+if [ "$1" = configure ]; then
+    if ! setcap cap_net_raw+ep /usr/bin/hotaru; then
+        echo "hotaru: could not give /usr/bin/hotaru CAP_NET_RAW; it will knock on ports instead of pinging" >&2
+    fi
+fi
+
+exit 0
