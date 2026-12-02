@@ -320,7 +320,7 @@ fn ping(host: &Host) -> String {
             format!("{:.1} ms · {:.0}% lost", ping.rtt_ms, ping.loss() * 100.0)
         }
         Some(ping) if ping.received > 0 => format!("{:.1} ms", ping.rtt_ms),
-        _ if host.alive => "no ping".to_owned(),
+        Some(_) if host.alive => "no ping".to_owned(),
         _ => String::new(),
     }
 }
@@ -416,5 +416,17 @@ mod tests {
             filtered: vec![],
         });
         assert_eq!(ports_text(&host), "21 22 80 139 443 +2");
+    }
+
+    #[test]
+    fn no_ping_is_told_only_when_pings_went_unanswered() {
+        let mut host = Host::new(Ipv4Addr::LOCALHOST);
+        host.alive = true;
+        assert_eq!(ping(&host), "");
+        host.apply(hotaru_scan::HostPatch::Ping(hotaru_scan::host::Ping {
+            sent: 2,
+            ..Default::default()
+        }));
+        assert_eq!(ping(&host), "no ping");
     }
 }

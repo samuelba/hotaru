@@ -6,10 +6,10 @@ use std::net::Ipv4Addr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::host::{Host, Mac};
+use crate::host::{Host, Mac, Ping};
 
 /// A host as a past scan saw it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Seen {
     pub ip: Ipv4Addr,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -18,10 +18,12 @@ pub struct Seen {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ping: Option<Ping>,
 }
 
 /// The hosts one scan found up.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     /// The target list as typed, which ties scans of the same network together.
     pub targets: String,
@@ -47,6 +49,7 @@ impl Snapshot {
                 mac: host.mac,
                 name: host.name().map(str::to_owned),
                 ports: host.open_ports().collect(),
+                ping: host.ping,
             })
             .collect();
         Self {
@@ -133,6 +136,7 @@ mod tests {
             mac: mac.map(|byte| Mac([0, 0, 0, 0, 0, byte])),
             name: None,
             ports: ports.to_vec(),
+            ping: None,
         }
     }
 
@@ -193,11 +197,24 @@ mod tests {
     #[test]
     fn snapshots_keep_only_hosts_that_were_up() {
         let mut up = Host::new(Ipv4Addr::new(10, 0, 0, 1));
-        up.alive = true;
+        up.apply(crate::HostPatch::Ping(Ping {
+            sent: 2,
+            received: 2,
+            rtt_ms: 1.5,
+            ..Ping::default()
+        }));
         let down = Host::new(Ipv4Addr::new(10, 0, 0, 2));
         let snapshot = Snapshot::of("t".to_owned(), "p".to_owned(), 5, [&up, &down]);
         assert_eq!(snapshot.hosts.len(), 1);
+        assert_eq!(snapshot.hosts[0].ping, up.ping);
         let json = serde_json::to_string(&snapshot).unwrap();
         assert_eq!(serde_json::from_str::<Snapshot>(&json).unwrap(), snapshot);
+    }
+
+    #[test]
+    fn snapshots_from_before_pings_were_kept_still_load() {
+        let json = r#"{"targets":"t","ports":"p","taken":5,"hosts":[{"ip":"10.0.0.1"}]}"#;
+        let snapshot: Snapshot = serde_json::from_str(json).unwrap();
+        assert_eq!(snapshot.hosts[0].ping, None);
     }
 }

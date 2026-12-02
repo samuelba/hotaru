@@ -1,5 +1,4 @@
-//! Finding out whether a host is there: ICMP echo ("ping") and TCP knocks, plus the kernel's
-//! neighbour table for the hardware address.
+//! Finding out whether a host is there: ICMP echo ("ping") and TCP knocks.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -9,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use surge_ping::{Client, Config, ICMP, PingIdentifier, PingSequence};
 use tokio::sync::Semaphore;
 
-use crate::host::{Mac, Ping};
+use crate::host::Ping;
 use crate::ports::{self, PortState};
 
 /// Ports that most hosts answer on, open or closed, when they ignore pings.
@@ -154,55 +153,11 @@ async fn knock_on(ip: Ipv4Addr, ports: &[u16], timeout: Duration, sockets: &Sema
     futures::future::select_ok(attempts).await.is_ok()
 }
 
-/// The hardware addresses the kernel learned, from `/proc/net/arp`.
-pub fn neighbours() -> Vec<(Ipv4Addr, Mac)> {
-    std::fs::read_to_string("/proc/net/arp")
-        .map(|table| parse_neighbours(&table))
-        .unwrap_or_default()
-}
-
-/// The hardware address of `ip`, if the kernel knows it.
-pub fn neighbour(ip: Ipv4Addr) -> Option<Mac> {
-    neighbours()
-        .into_iter()
-        .find_map(|(address, mac)| (address == ip).then_some(mac))
-}
-
-fn parse_neighbours(table: &str) -> Vec<(Ipv4Addr, Mac)> {
-    const COMPLETE: u32 = 0x2;
-    table
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let ip = fields.next()?.parse().ok()?;
-            let _kind = fields.next()?;
-            let flags = u32::from_str_radix(fields.next()?.trim_start_matches("0x"), 16).ok()?;
-            let mac: Mac = fields.next()?.parse().ok()?;
-            (flags & COMPLETE != 0 && !mac.is_zero()).then_some((ip, mac))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-
-    #[test]
-    fn neighbour_table_keeps_complete_entries() {
-        let table = "IP address       HW type     Flags       HW address            Mask     Device
-192.168.1.1      0x1         0x2         a4:91:b1:00:11:22     *        wlp0s20f3
-192.168.1.9      0x1         0x0         00:00:00:00:00:00     *        wlp0s20f3
-192.168.1.30     0x1         0x6         b8:27:eb:aa:bb:cc     *        eth0
-garbage line
-";
-        let entries = parse_neighbours(table);
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].0, Ipv4Addr::new(192, 168, 1, 1));
-        assert_eq!(entries[1].1.to_string(), "b8:27:eb:aa:bb:cc");
-    }
 
     #[test]
     fn stats_summarise_round_trips() {

@@ -142,6 +142,7 @@ fn demo(palette: Palette) -> App {
             mac: Some(Mac([1, 2, 3, 4, 5, 6])),
             name: Some("old-laptop".to_owned()),
             ports: vec![],
+            ping: None,
         }],
     };
     app.history = vec![previous.clone()];

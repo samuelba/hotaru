@@ -92,6 +92,7 @@ impl Results {
             .map(|seen| {
                 let mut host = Host::new(seen.ip);
                 host.alive = true;
+                host.ping = seen.ping;
                 host.mac = seen.mac;
                 host.vendor = seen
                     .mac
@@ -340,6 +341,7 @@ mod tests {
                     mac: None,
                     name: Some(format!("host-{last}")),
                     ports: vec![],
+                    ping: None,
                 })
                 .collect(),
         }
@@ -434,5 +436,14 @@ mod tests {
         assert!(results.hosts[&ip(5)].alive);
         assert_eq!(results.past, Some(1));
         assert!(!results.running);
+    }
+
+    #[test]
+    fn past_scans_keep_their_ping() {
+        let mut live = Results::new("10.0.0.0/24".to_owned(), "common".to_owned(), None);
+        live.apply(up(7, 3.5));
+        let past = Results::past(&live.snapshot(1));
+        let ping = past.hosts[&ip(7)].ping.expect("the ping is kept");
+        assert!((ping.rtt_ms - 3.5).abs() < f32::EPSILON);
     }
 }
