@@ -90,11 +90,15 @@ pub fn view<'a>(app: &'a App, host: &'a Host) -> Element<'a, Message> {
         app.live_ping.as_ref().filter(|live| live.ip == host.ip),
     ));
 
-    container(scrollable(body.padding(space::M)).height(Length::Fill))
-        .width(WIDTH)
-        .height(Length::Fill)
-        .style(style::panel(palette))
-        .into()
+    container(
+        scrollable(body.padding(space::M))
+            .spacing(0.0)
+            .height(Length::Fill),
+    )
+    .width(WIDTH)
+    .height(Length::Fill)
+    .style(style::panel(palette))
+    .into()
 }
 
 fn kind_line(host: &Host, kind: Kind) -> String {
