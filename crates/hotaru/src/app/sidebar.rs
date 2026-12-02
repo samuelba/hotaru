@@ -4,10 +4,11 @@
 use hotaru_ui::icon::Icon;
 use hotaru_ui::widget::small_icon_button;
 use hotaru_ui::{Palette, radius, space};
+use iced::widget::space as spacer;
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
-use super::{App, Message, style, view};
+use super::{App, Card, Message, style, view};
 
 const WIDTH: f32 = 250.0;
 const PAST_SCANS: usize = 15;
@@ -57,7 +58,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
         list = list.push(hint(palette, "Press ★ to keep the targets you scan often."));
     }
 
-    list = list.push(section(palette, "History"));
+    let clear = (!app.history.is_empty()).then_some(Message::Show(Card::ConfirmClearHistory));
+    list = list.push(
+        row![
+            section(palette, "History"),
+            spacer::horizontal(),
+            small_icon_button(Icon::Delete, "Clear history", palette, clear),
+        ]
+        .align_y(Alignment::Center),
+    );
     let shown = app.results.past;
     for (index, snapshot) in app.history.iter().enumerate().rev().take(PAST_SCANS) {
         list = list.push(entry(
@@ -155,4 +164,30 @@ fn entry<'a>(
             ..button::Style::default()
         })
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use hotaru_scan::history::Snapshot;
+
+    use super::*;
+    use crate::app::scan::Results;
+
+    #[test]
+    fn clearing_the_history_leaves_the_past_scan() {
+        let (mut app, _) = App::new();
+        let snapshot = Snapshot {
+            targets: "192.168.1.0/24".to_owned(),
+            ports: "common".to_owned(),
+            taken: 1,
+            hosts: Vec::new(),
+        };
+        app.history = vec![snapshot.clone()];
+        app.results = Results::past(&snapshot);
+        let _ = app.update(Message::Show(Card::ConfirmClearHistory));
+        let _ = app.update(Message::ClearHistory);
+        assert!(app.history.is_empty());
+        assert_eq!(app.results.past, None);
+        assert_eq!(app.card, None);
+    }
 }

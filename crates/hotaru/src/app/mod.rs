@@ -68,6 +68,7 @@ pub enum Card {
     SaveRange,
     SavePorts,
     ConfirmLarge(u64),
+    ConfirmClearHistory,
     Notice,
 }
 
@@ -96,6 +97,7 @@ pub enum Message {
     UseRange(usize),
     RemoveRange(String),
     ShowPast(usize),
+    ClearHistory,
     BackToLive,
     RangeNameEdited(String),
     SaveRange,
@@ -349,6 +351,15 @@ impl App {
                     self.stop();
                     self.select(None);
                     self.results = Results::past(&snapshot);
+                }
+            }
+            Message::ClearHistory => {
+                self.card = None;
+                self.history = Vec::new();
+                history::save(&self.history);
+                if self.results.past.is_some() {
+                    self.select(None);
+                    self.results = Results::default();
                 }
             }
             Message::BackToLive => {

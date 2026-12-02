@@ -112,6 +112,7 @@ pub fn view<'a>(app: &'a App, card: &'a Card) -> Element<'a, Message> {
         Card::SaveRange => (460.0, save_range(app)),
         Card::SavePorts => (460.0, save_ports(app)),
         Card::ConfirmLarge(count) => (460.0, confirm(app, *count)),
+        Card::ConfirmClearHistory => (460.0, confirm_clear_history(app)),
         Card::Notice => (480.0, notice(app)),
     };
     container(content)
@@ -495,6 +496,30 @@ fn confirm(app: &App, count: u64) -> Element<'_, Message> {
             spacer::horizontal(),
             secondary_button("Cancel", palette, Message::CloseCard),
             primary_button(Icon::Scan, "Scan anyway", palette, Message::ScanConfirmed),
+        ]
+        .spacing(space::S),
+    ]
+    .spacing(space::L)
+    .into()
+}
+
+fn confirm_clear_history(app: &App) -> Element<'_, Message> {
+    let palette = app.palette;
+    column![
+        title(app, "Clear the history?"),
+        text(format!(
+            "Hotaru forgets {}. New scans can then no longer show who came or went since the \
+             last one.",
+            match app.history.len() {
+                1 => "the past scan".to_owned(),
+                count => format!("all {count} past scans"),
+            }
+        ))
+        .size(13),
+        row![
+            spacer::horizontal(),
+            secondary_button("Cancel", palette, Message::CloseCard),
+            primary_button(Icon::Delete, "Clear", palette, Message::ClearHistory),
         ]
         .spacing(space::S),
     ]

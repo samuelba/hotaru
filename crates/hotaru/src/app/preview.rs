@@ -248,6 +248,7 @@ fn every_card_draws() {
         (Card::About, "about"),
         (Card::SaveRange, "save-range"),
         (Card::ConfirmLarge(65_534), "confirm"),
+        (Card::ConfirmClearHistory, "confirm-clear-history"),
         (Card::Notice, "notice"),
     ] {
         app.card = Some(card);
