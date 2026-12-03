@@ -1,7 +1,9 @@
 //! The networks this machine sits on, to offer them as scan targets.
 
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use netlink_sys::{Socket, SocketAddr, protocols::NETLINK_ROUTE};
 use serde::{Deserialize, Serialize};
 
 use crate::host::{Ipv6Scope, Mac};
@@ -173,6 +175,36 @@ fn links_of(interfaces: &[netdev::Interface]) -> Vec<Link> {
         })
         .collect()
 }
+
+/// The netlink groups that announce interfaces, IPv4 addresses and IPv4 routes coming and going
+/// (`RTMGRP_LINK`, `RTMGRP_IPV4_IFADDR` and `RTMGRP_IPV4_ROUTE`).
+const CHANGE_GROUPS: u32 = 0x1 | 0x10 | 0x40;
+
+/// Hears the kernel announce changes to the interfaces, their IPv4 addresses and the IPv4
+/// routes: a cable plugged in, another Wi-Fi joined, a new lease, a VPN coming up.
+#[derive(Debug)]
+pub struct Changes(Socket);
+
+impl Changes {
+    pub fn new() -> io::Result<Self> {
+        let mut socket = Socket::new(NETLINK_ROUTE)?;
+        socket.bind(&SocketAddr::new(0, CHANGE_GROUPS))?;
+        Ok(Self(socket))
+    }
+
+    /// Blocks until the kernel announces a change. A burst of announcements can overflow the
+    /// socket; that counts as a change too, as some were missed.
+    pub fn wait(&self) -> io::Result<()> {
+        match self.0.recv_from_full() {
+            Ok(_) => Ok(()),
+            Err(error) if error.raw_os_error() == Some(ENOBUFS) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// `ENOBUFS` on Linux, which netlink reports when announcements were dropped.
+const ENOBUFS: i32 = 105;
 
 /// One reading of this machine's interfaces, for the questions that need several of them.
 #[derive(Debug, Clone, Default)]
