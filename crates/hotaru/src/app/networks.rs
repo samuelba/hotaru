@@ -1,6 +1,7 @@
 //! This machine's networks as the sidebar lists them, kept up to date as the machine joins and
 //! leaves networks, and the rule for when the target line follows along.
 
+use std::net::IpAddr;
 use std::time::Duration;
 
 use hotaru_scan::interfaces::{self, Changes, Network};
@@ -91,6 +92,30 @@ pub fn initial(last: Option<&str>, last_was_network: bool, networks: &[Network])
     (targets, following)
 }
 
+/// The lines the sidebar shows under a network's name: its subnet, then its gateway and its DNS
+/// servers, on one line when the router is both.
+pub fn details(network: &Network) -> Vec<String> {
+    let mut details = vec![network.target().to_string()];
+    let dns = network
+        .dns
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match network.gateway {
+        Some(gateway) if network.dns == [IpAddr::V4(gateway)] => {
+            details.push(format!("Gateway and DNS {gateway}"));
+            return details;
+        }
+        Some(gateway) => details.push(format!("Gateway {gateway}")),
+        None => {}
+    }
+    if !dns.is_empty() {
+        details.push(format!("DNS {dns}"));
+    }
+    details
+}
+
 /// Bridges for containers and virtual machines, which only clutter the sidebar.
 fn is_virtual(interface: &str) -> bool {
     const PREFIXES: &[&str] = &[
@@ -110,6 +135,7 @@ mod tests {
             prefix: 24,
             mac: None,
             gateway: None,
+            dns: Vec::new(),
             wireless: false,
         }
     }
@@ -163,6 +189,40 @@ mod tests {
         );
         assert_eq!(initial(None, false, &now), ("10.0.0.0/24".to_owned(), true));
         assert_eq!(initial(None, false, &[]), (String::new(), true));
+    }
+
+    #[test]
+    fn a_network_shows_its_gateway_and_dns_servers() {
+        let mut network = network("wlan0", "192.168.1.5");
+        assert_eq!(details(&network), ["192.168.1.0/24"]);
+
+        network.gateway = Some("192.168.1.1".parse().unwrap());
+        assert_eq!(details(&network), ["192.168.1.0/24", "Gateway 192.168.1.1"]);
+
+        network.dns = vec!["192.168.1.1".parse().unwrap()];
+        assert_eq!(
+            details(&network),
+            ["192.168.1.0/24", "Gateway and DNS 192.168.1.1"]
+        );
+
+        network.dns = vec![
+            "192.168.1.2".parse().unwrap(),
+            "2001:db8::53".parse().unwrap(),
+        ];
+        assert_eq!(
+            details(&network),
+            [
+                "192.168.1.0/24",
+                "Gateway 192.168.1.1",
+                "DNS 192.168.1.2, 2001:db8::53"
+            ]
+        );
+
+        network.gateway = None;
+        assert_eq!(
+            details(&network),
+            ["192.168.1.0/24", "DNS 192.168.1.2, 2001:db8::53"]
+        );
     }
 
     #[test]

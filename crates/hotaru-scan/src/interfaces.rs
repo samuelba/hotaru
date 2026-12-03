@@ -10,6 +10,7 @@ use netlink_packet_route::{AddressFamily, RouteNetlinkMessage};
 use netlink_sys::{Socket, SocketAddr, protocols::NETLINK_ROUTE};
 use serde::{Deserialize, Serialize};
 
+use crate::dns_servers::DnsServers;
 use crate::host::{Ipv6Scope, Mac};
 use crate::targets::{Target, Targets};
 
@@ -21,6 +22,8 @@ pub struct Network {
     pub prefix: u8,
     pub mac: Option<Mac>,
     pub gateway: Option<Ipv4Addr>,
+    #[serde(default)]
+    pub dns: Vec<IpAddr>,
     pub wireless: bool,
 }
 
@@ -64,7 +67,7 @@ fn mac_of(interface: &netdev::Interface) -> Option<Mac> {
 /// of its own, as a `WireGuard` or point-to-point link has, takes the subnet routed through its
 /// interface, and is left out without one. The one with the default route comes first.
 pub fn networks() -> Vec<Network> {
-    networks_of(&up_interfaces(), &link_routes())
+    networks_of(&up_interfaces(), &link_routes(), &DnsServers::read())
 }
 
 /// The interfaces that are up and have IPv6, leaving out loopback.
@@ -72,7 +75,11 @@ pub fn links() -> Vec<Link> {
     links_of(&up_interfaces())
 }
 
-fn networks_of(interfaces: &[netdev::Interface], routes: &[LinkRoute]) -> Vec<Network> {
+fn networks_of(
+    interfaces: &[netdev::Interface],
+    routes: &[LinkRoute],
+    dns: &DnsServers,
+) -> Vec<Network> {
     let default = netdev::get_default_interface()
         .ok()
         .map(|interface| interface.index);
@@ -87,6 +94,7 @@ fn networks_of(interfaces: &[netdev::Interface], routes: &[LinkRoute]) -> Vec<Ne
             let wireless = interface.if_type == netdev::prelude::InterfaceType::Wireless80211
                 || interface.name.starts_with("wl");
             let is_default = Some(interface.index) == default;
+            let dns = dns.of(interface.index, is_default);
             interface
                 .ipv4
                 .iter()
@@ -101,6 +109,7 @@ fn networks_of(interfaces: &[netdev::Interface], routes: &[LinkRoute]) -> Vec<Ne
                             prefix,
                             mac,
                             gateway,
+                            dns: dns.clone(),
                             wireless,
                         },
                     ))
@@ -297,7 +306,7 @@ impl Machine {
     pub fn read() -> Self {
         let interfaces = up_interfaces();
         Self {
-            networks: networks_of(&interfaces, &link_routes()),
+            networks: networks_of(&interfaces, &link_routes(), &DnsServers::read()),
             links: links_of(&interfaces),
         }
     }
@@ -365,6 +374,7 @@ mod tests {
             prefix,
             mac: None,
             gateway: None,
+            dns: Vec::new(),
             wireless: false,
         }
     }
