@@ -45,7 +45,12 @@ impl Geometry {
 
     /// Takes in that the window is now `width` × `height`. A maximized window keeps the size it
     /// had before, to go back to; a size of nothing, as a minimized window may report, is ignored.
-    pub fn resized(&mut self, width: f32, height: f32, maximized: bool) {
+    /// A full-screen window changes nothing: leaving full screen goes back to how it was, and the
+    /// next launch opens it that way.
+    pub fn resized(&mut self, width: f32, height: f32, maximized: bool, fullscreen: bool) {
+        if fullscreen {
+            return;
+        }
         self.maximized = maximized;
         if !maximized && width >= 1.0 && height >= 1.0 {
             self.width = width;
@@ -61,8 +66,8 @@ mod tests {
     #[test]
     fn a_maximized_window_keeps_the_size_to_go_back_to() {
         let mut geometry = Geometry::default();
-        geometry.resized(1000.0, 700.0, false);
-        geometry.resized(2560.0, 1440.0, true);
+        geometry.resized(1000.0, 700.0, false, false);
+        geometry.resized(2560.0, 1440.0, true, false);
         assert_eq!(
             geometry,
             Geometry {
@@ -71,14 +76,23 @@ mod tests {
                 maximized: true
             }
         );
-        geometry.resized(1000.0, 700.0, false);
+        geometry.resized(1000.0, 700.0, false, false);
         assert!(!geometry.maximized);
+    }
+
+    #[test]
+    fn full_screen_keeps_the_window_as_it_was() {
+        let mut geometry = Geometry::default();
+        geometry.resized(1000.0, 700.0, true, false);
+        let before = geometry;
+        geometry.resized(2560.0, 1440.0, false, true);
+        assert_eq!(geometry, before);
     }
 
     #[test]
     fn empty_sizes_are_ignored() {
         let mut geometry = Geometry::default();
-        geometry.resized(0.0, 0.0, false);
+        geometry.resized(0.0, 0.0, false, false);
         assert_eq!(geometry, Geometry::default());
     }
 

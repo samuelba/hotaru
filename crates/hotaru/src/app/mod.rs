@@ -94,6 +94,20 @@ fn raise(token: Option<String>) -> Task<Message> {
     })
 }
 
+/// Puts the window in full screen, or takes it out.
+fn toggle_fullscreen() -> Task<Message> {
+    window::latest().and_then(|id| {
+        window::mode(id).then(move |mode| {
+            let next = if mode == window::Mode::Fullscreen {
+                window::Mode::Windowed
+            } else {
+                window::Mode::Fullscreen
+            };
+            window::set_mode(id, next)
+        })
+    })
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Card {
     Settings,
@@ -166,10 +180,10 @@ pub enum Message {
     Ipc(Request),
     SystemScheme(Scheme),
     Key(keyboard::Key, keyboard::Modifiers),
-    /// The window took this size; whether it is maximized is asked next.
+    /// The window took this size; whether it is maximized or full screen is asked next.
     Resized(window::Id, iced::Size),
-    /// The window's size, and whether it is maximized.
-    Sized(iced::Size, bool),
+    /// The window's size, whether it is maximized, and whether it is full screen.
+    Sized(iced::Size, bool, bool),
     /// The user closes the window.
     CloseRequested(window::Id),
     Tick,
@@ -527,11 +541,15 @@ impl App {
             }
             Message::Key(key, modifiers) => return self.key(&key, modifiers),
             Message::Resized(id, size) => {
-                return window::is_maximized(id)
-                    .map(move |maximized| Message::Sized(size, maximized));
+                return window::mode(id).then(move |mode| {
+                    let fullscreen = mode == window::Mode::Fullscreen;
+                    window::is_maximized(id)
+                        .map(move |maximized| Message::Sized(size, maximized, fullscreen))
+                });
             }
-            Message::Sized(size, maximized) => {
-                self.geometry.resized(size.width, size.height, maximized);
+            Message::Sized(size, maximized, fullscreen) => {
+                self.geometry
+                    .resized(size.width, size.height, maximized, fullscreen);
             }
             Message::CloseRequested(id) => {
                 self.geometry.save();
@@ -861,6 +879,7 @@ impl App {
                 }
             }
             Key::Named(Named::F5) => return self.scan(false),
+            Key::Named(Named::F11) => return toggle_fullscreen(),
             Key::Named(Named::ArrowDown | Named::ArrowUp) if self.card.is_none() => {
                 let down = matches!(key.as_ref(), Key::Named(Named::ArrowDown));
                 self.step_selection(down);
@@ -878,6 +897,10 @@ impl App {
                 }
             }
             Key::Character(",") if modifiers.command() => self.card = Some(Card::Settings),
+            // Closes like the window's close button, so its size is saved.
+            Key::Character("q") if modifiers.command() => {
+                return window::latest().and_then(|id| Task::done(Message::CloseRequested(id)));
+            }
             _ => {}
         }
         Task::none()
