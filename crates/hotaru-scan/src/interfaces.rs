@@ -34,6 +34,11 @@ impl Network {
     pub fn targets(&self) -> Targets {
         Targets(vec![self.target()])
     }
+
+    /// Whether a scan of `targets` reaches into this network.
+    pub fn covered_by(&self, targets: &Targets) -> bool {
+        targets.overlaps(IpAddr::V4(self.address), self.prefix)
+    }
 }
 
 /// The interfaces that are up, leaving out loopback.
@@ -237,6 +242,25 @@ impl Machine {
         ipv4.chain(ipv6).collect()
     }
 
+    /// Whether some of `targets` are on this machine's own networks, where devices answer
+    /// directly rather than through a router. Loopback and link-local addresses always are.
+    pub fn is_local(&self, targets: &Targets) -> bool {
+        let always: [(IpAddr, u8); 4] = [
+            (Ipv4Addr::LOCALHOST.into(), 8),
+            (Ipv4Addr::new(169, 254, 0, 0).into(), 16),
+            (Ipv6Addr::LOCALHOST.into(), 128),
+            (Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0).into(), 10),
+        ];
+        always
+            .into_iter()
+            .any(|(network, prefix)| targets.overlaps(network, prefix))
+            || self
+                .networks
+                .iter()
+                .any(|network| network.covered_by(targets))
+            || self.links.iter().any(|link| link.covered_by(targets))
+    }
+
     /// The default gateways, which are almost always routers.
     pub fn gateways(&self) -> Vec<IpAddr> {
         let ipv4 = self
@@ -293,6 +317,36 @@ mod tests {
         for link in links() {
             assert!(!link.ipv6.is_empty());
         }
+    }
+
+    #[test]
+    fn networks_are_covered_by_scans_reaching_into_them() {
+        let network = network("192.168.1.42", 24);
+        let covers = |text| network.covered_by(&Targets::parse(text).unwrap());
+        assert!(covers("192.168.1.0/24"));
+        assert!(covers("192.168.1.7"));
+        assert!(covers("192.168.0.0/16"));
+        assert!(!covers("192.168.2.0/24"));
+        assert!(!covers("10.0.0.0/8"));
+        assert!(!covers("nas.lan"));
+    }
+
+    #[test]
+    fn only_targets_beyond_every_network_are_remote() {
+        let machine = Machine {
+            networks: vec![network("192.168.1.42", 24)],
+            links: vec![],
+        };
+        let local = |text| machine.is_local(&Targets::parse(text).unwrap());
+        assert!(local("192.168.1.0/24"));
+        assert!(local("192.168.1.9, 10.8.0.1"));
+        assert!(local("127.0.0.1"));
+        assert!(local("169.254.3.4"));
+        assert!(local("fe80::1"));
+        assert!(local("::1"));
+        assert!(!local("192.168.2.0/24"));
+        assert!(!local("10.8.0.0/24, 8.8.8.8"));
+        assert!(!local("2001:db8::1"));
     }
 
     #[test]

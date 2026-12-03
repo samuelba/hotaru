@@ -18,7 +18,7 @@ pub mod services;
 pub mod targets;
 pub mod wol;
 
-pub use engine::{Options, ScanEvent, ScanSpec, Warning, scan};
+pub use engine::{Options, REMOTE_NOTE, ScanEvent, ScanSpec, Warning, scan};
 pub use host::{Host, HostPatch, Mac};
 pub use ports::{PortSet, Preset};
 pub use targets::{Target, Targets};

@@ -121,6 +121,7 @@ async fn scan(spec: ScanSpec, progress: bool) -> anyhow::Result<IndexMap<std::ne
             ScanEvent::Warning(Warning::Unresolved(name)) => {
                 eprintln!("\rCannot find {name}.");
             }
+            ScanEvent::Warning(Warning::Remote) => eprintln!("\r{}", hotaru_scan::REMOTE_NOTE),
             ScanEvent::Finished { elapsed, cancelled } => {
                 if progress {
                     let alive = hosts.values().filter(|host| host.alive).count();

@@ -5,7 +5,7 @@ pub mod mdns;
 pub mod netbios;
 pub mod ssdp;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -19,8 +19,13 @@ pub struct Announcement {
     pub patch: HostPatch,
 }
 
-/// Listens for multicast announcements for `window`, sending each one on.
-pub async fn listen(window: Duration, announcements: mpsc::Sender<Announcement>) {
+/// Listens for multicast announcements for `window`, sending each one on. SSDP searches go out
+/// from each of `ssdp_from`, this machine's addresses on the networks scanned.
+pub async fn listen(
+    window: Duration,
+    ssdp_from: Vec<Ipv4Addr>,
+    announcements: mpsc::Sender<Announcement>,
+) {
     let (mdns_found, mut mdns) = mpsc::channel(64);
     let (ssdp_found, mut ssdp) = mpsc::channel(64);
     let forward = async {
@@ -48,7 +53,7 @@ pub async fn listen(window: Duration, announcements: mpsc::Sender<Announcement>)
     };
     tokio::join!(
         mdns::browse(window, mdns_found),
-        ssdp::discover(window, ssdp_found),
+        ssdp::discover(window, ssdp_from, ssdp_found),
         forward
     );
 }
@@ -63,7 +68,11 @@ mod tests {
         let drain = tokio::spawn(async move { while received.recv().await.is_some() {} });
         tokio::time::timeout(
             Duration::from_secs(10),
-            listen(Duration::from_millis(300), patches),
+            listen(
+                Duration::from_millis(300),
+                vec![Ipv4Addr::LOCALHOST],
+                patches,
+            ),
         )
         .await
         .unwrap();
