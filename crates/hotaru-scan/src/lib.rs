@@ -9,6 +9,7 @@ pub mod host;
 pub mod icmp;
 pub mod interfaces;
 pub mod neighbours;
+mod netlink;
 pub mod oui;
 pub mod ports;
 pub mod probe;

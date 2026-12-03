@@ -3,6 +3,10 @@
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use netlink_packet_route::route::{
+    RouteAddress, RouteAttribute, RouteHeader, RouteMessage, RouteScope, RouteType,
+};
+use netlink_packet_route::{AddressFamily, RouteNetlinkMessage};
 use netlink_sys::{Socket, SocketAddr, protocols::NETLINK_ROUTE};
 use serde::{Deserialize, Serialize};
 
@@ -56,10 +60,11 @@ fn mac_of(interface: &netdev::Interface) -> Option<Mac> {
         .filter(|mac| !mac.is_zero())
 }
 
-/// The machine's IPv4 networks that are up, leaving out loopback and point-to-point links.
-/// The one with the default route comes first.
+/// The machine's IPv4 networks that are up, leaving out loopback. An address without a subnet
+/// of its own, as a `WireGuard` or point-to-point link has, takes the subnet routed through its
+/// interface, and is left out without one. The one with the default route comes first.
 pub fn networks() -> Vec<Network> {
-    networks_of(&up_interfaces())
+    networks_of(&up_interfaces(), &link_routes())
 }
 
 /// The interfaces that are up and have IPv6, leaving out loopback.
@@ -67,7 +72,7 @@ pub fn links() -> Vec<Link> {
     links_of(&up_interfaces())
 }
 
-fn networks_of(interfaces: &[netdev::Interface]) -> Vec<Network> {
+fn networks_of(interfaces: &[netdev::Interface], routes: &[LinkRoute]) -> Vec<Network> {
     let default = netdev::get_default_interface()
         .ok()
         .map(|interface| interface.index);
@@ -85,24 +90,94 @@ fn networks_of(interfaces: &[netdev::Interface]) -> Vec<Network> {
             interface
                 .ipv4
                 .iter()
-                .filter(|net| net.prefix_len() < 31 && !net.addr().is_link_local())
-                .map(move |net| {
-                    (
+                .filter(|net| !net.addr().is_link_local())
+                .filter_map(move |net| {
+                    let prefix = subnet(interface.index, net.addr(), net.prefix_len(), routes)?;
+                    Some((
                         is_default,
                         Network {
                             interface: interface.name.clone(),
                             address: net.addr(),
-                            prefix: net.prefix_len(),
+                            prefix,
                             mac,
                             gateway,
                             wireless,
                         },
-                    )
+                    ))
                 })
         })
         .collect();
     networks.sort_by_key(|(is_default, network)| (!is_default, network.interface.clone()));
     networks.into_iter().map(|(_, network)| network).collect()
+}
+
+/// Routes wider than this send traffic through a tunnel rather than name a network behind it.
+const WIDEST_ROUTE: u8 = 8;
+
+/// The prefix of the subnet `address` sits on: its own, or for a /31 or /32 the narrowest route
+/// in the main table that reaches it straight through `interface`. None without either.
+fn subnet(interface: u32, address: Ipv4Addr, prefix: u8, routes: &[LinkRoute]) -> Option<u8> {
+    if prefix < 31 {
+        return Some(prefix);
+    }
+    routes
+        .iter()
+        .filter(|route| {
+            route.interface == interface
+                && (WIDEST_ROUTE..31).contains(&route.prefix)
+                && crate::targets::in_subnet(address.into(), route.network.into(), route.prefix)
+        })
+        .map(|route| route.prefix)
+        .max()
+}
+
+/// An IPv4 subnet the main table sends straight out of an interface, with no gateway between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LinkRoute {
+    interface: u32,
+    network: Ipv4Addr,
+    prefix: u8,
+}
+
+fn link_routes() -> Vec<LinkRoute> {
+    let mut request = RouteMessage::default();
+    request.header.address_family = AddressFamily::Inet;
+    match crate::netlink::dump(RouteNetlinkMessage::GetRoute(request)) {
+        Ok(entries) => entries
+            .iter()
+            .filter_map(|entry| match entry {
+                RouteNetlinkMessage::NewRoute(route) => link_route(route),
+                _ => None,
+            })
+            .collect(),
+        Err(error) => {
+            tracing::debug!(%error, "cannot read the routes");
+            Vec::new()
+        }
+    }
+}
+
+fn link_route(message: &RouteMessage) -> Option<LinkRoute> {
+    let header = &message.header;
+    if header.kind != RouteType::Unicast || header.scope != RouteScope::Link {
+        return None;
+    }
+    let mut table = u32::from(header.table);
+    let mut network = None;
+    let mut interface = None;
+    for attribute in &message.attributes {
+        match attribute {
+            RouteAttribute::Table(id) => table = *id,
+            RouteAttribute::Destination(RouteAddress::Inet(address)) => network = Some(*address),
+            RouteAttribute::Oif(index) => interface = Some(*index),
+            _ => {}
+        }
+    }
+    (table == u32::from(RouteHeader::RT_TABLE_MAIN)).then_some(LinkRoute {
+        interface: interface?,
+        network: network?,
+        prefix: header.destination_prefix_length,
+    })
 }
 
 /// One interface as IPv6 neighbour discovery sees it.
@@ -222,7 +297,7 @@ impl Machine {
     pub fn read() -> Self {
         let interfaces = up_interfaces();
         Self {
-            networks: networks_of(&interfaces),
+            networks: networks_of(&interfaces, &link_routes()),
             links: links_of(&interfaces),
         }
     }
@@ -317,6 +392,83 @@ mod tests {
         for link in links() {
             assert!(!link.ipv6.is_empty());
         }
+    }
+
+    fn route(interface: u32, network: &str, prefix: u8) -> LinkRoute {
+        LinkRoute {
+            interface,
+            network: network.parse().unwrap(),
+            prefix,
+        }
+    }
+
+    #[test]
+    fn an_address_with_a_subnet_keeps_it() {
+        assert_eq!(
+            subnet(
+                3,
+                "192.168.1.5".parse().unwrap(),
+                24,
+                &[route(3, "192.168.0.0", 16)]
+            ),
+            Some(24)
+        );
+    }
+
+    #[test]
+    fn a_lone_address_takes_the_subnet_routed_through_its_interface() {
+        let routes = [
+            route(2, "10.8.0.0", 24),
+            route(3, "10.0.0.0", 8),
+            route(3, "10.8.0.0", 24),
+            route(3, "10.9.0.0", 24),
+            route(3, "0.0.0.0", 1),
+        ];
+        let wg = |address: &str| subnet(3, address.parse().unwrap(), 32, &routes);
+        assert_eq!(wg("10.8.0.2"), Some(24));
+        assert_eq!(wg("10.7.0.2"), Some(8));
+        assert_eq!(wg("100.64.0.2"), None);
+        assert_eq!(subnet(4, "10.8.0.2".parse().unwrap(), 32, &routes), None);
+    }
+
+    fn route_message(scope: RouteScope, table: u32, prefix: u8) -> RouteMessage {
+        let mut message = RouteMessage::default();
+        message.header.address_family = AddressFamily::Inet;
+        message.header.kind = RouteType::Unicast;
+        message.header.scope = scope;
+        message.header.destination_prefix_length = prefix;
+        message.attributes = vec![
+            RouteAttribute::Table(table),
+            RouteAttribute::Destination(RouteAddress::Inet("10.8.0.0".parse().unwrap())),
+            RouteAttribute::Oif(25),
+        ];
+        message
+    }
+
+    #[test]
+    fn only_link_routes_of_the_main_table_count() {
+        assert_eq!(
+            link_route(&route_message(RouteScope::Link, 254, 24)),
+            Some(route(25, "10.8.0.0", 24))
+        );
+        assert_eq!(
+            link_route(&route_message(RouteScope::Universe, 254, 24)),
+            None
+        );
+        assert_eq!(
+            link_route(&route_message(RouteScope::Link, 51820, 24)),
+            None
+        );
+        let mut default = route_message(RouteScope::Link, 254, 0);
+        default
+            .attributes
+            .retain(|attribute| !matches!(attribute, RouteAttribute::Destination(_)));
+        assert_eq!(link_route(&default), None);
+    }
+
+    #[test]
+    fn the_routes_can_be_read() {
+        let _ = link_routes();
     }
 
     #[test]
