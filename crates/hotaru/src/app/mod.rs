@@ -36,6 +36,7 @@ use crate::storage::history;
 use crate::storage::inventory::Inventory;
 use crate::storage::ranges::{self, Range};
 use crate::storage::settings::{Appearance, Filter, Ports, Settings};
+use crate::storage::window::Geometry;
 use scan::{Results, Sort, SortKey};
 
 pub use cards::Setting;
@@ -43,11 +44,14 @@ pub use cards::Setting;
 const SEARCH: &str = "search";
 const TARGETS: &str = "targets";
 const LIVE_PING_SAMPLES: usize = 60;
+const MIN_SIZE: iced::Size = iced::Size::new(880.0, 540.0);
 
 /// Opens the window, activated with the launcher's `token` so the launch is seen as done.
 pub fn run(token: Option<String>) -> iced::Result {
+    let geometry = Geometry::load();
     let boot = move || {
-        let (app, task) = App::new();
+        let (mut app, task) = App::new();
+        app.geometry = geometry;
         let raised = token
             .clone()
             .map_or_else(Task::none, |token| raise(Some(token)));
@@ -59,8 +63,11 @@ pub fn run(token: Option<String>) -> iced::Result {
         .subscription(App::subscription)
         .antialiasing(true)
         .window(window::Settings {
-            size: iced::Size::new(1280.0, 800.0),
-            min_size: Some(iced::Size::new(880.0, 540.0)),
+            size: iced::Size::new(geometry.width, geometry.height).max(MIN_SIZE),
+            min_size: Some(MIN_SIZE),
+            maximized: geometry.maximized,
+            // The window closes itself once its size is saved.
+            exit_on_close_request: false,
             platform_specific: window::settings::PlatformSpecific {
                 application_id: crate::APP_ID.to_owned(),
                 ..Default::default()
@@ -159,6 +166,12 @@ pub enum Message {
     Ipc(Request),
     SystemScheme(Scheme),
     Key(keyboard::Key, keyboard::Modifiers),
+    /// The window took this size; whether it is maximized is asked next.
+    Resized(window::Id, iced::Size),
+    /// The window's size, and whether it is maximized.
+    Sized(iced::Size, bool),
+    /// The user closes the window.
+    CloseRequested(window::Id),
     Tick,
     DismissToast,
     Release(updates::Event),
@@ -215,6 +228,8 @@ pub struct App {
     toast: Option<Toast>,
     live_ping: Option<LivePing>,
     updates: updates::Updates,
+    /// The window's size, saved when it closes.
+    geometry: Geometry,
 }
 
 impl std::fmt::Debug for App {
@@ -266,6 +281,7 @@ impl App {
             toast: None,
             live_ping: None,
             updates: updates::Updates::default(),
+            geometry: Geometry::default(),
             settings,
         };
         app.restyle();
@@ -302,6 +318,8 @@ impl App {
             Subscription::run(ipc::requests).map(Message::Ipc),
             Subscription::run(appearance::changes).map(Message::SystemScheme),
             Subscription::run(networks::changes).map(Message::NetworksChanged),
+            window::resize_events().map(|(id, size)| Message::Resized(id, size)),
+            window::close_requests().map(Message::CloseRequested),
             keyboard::listen().filter_map(|event| match event {
                 keyboard::Event::KeyPressed { key, modifiers, .. } => {
                     Some(Message::Key(key, modifiers))
@@ -508,6 +526,17 @@ impl App {
                 self.restyle();
             }
             Message::Key(key, modifiers) => return self.key(&key, modifiers),
+            Message::Resized(id, size) => {
+                return window::is_maximized(id)
+                    .map(move |maximized| Message::Sized(size, maximized));
+            }
+            Message::Sized(size, maximized) => {
+                self.geometry.resized(size.width, size.height, maximized);
+            }
+            Message::CloseRequested(id) => {
+                self.geometry.save();
+                return window::close(id);
+            }
             Message::Tick => {
                 if self
                     .toast
