@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.0](https://github.com/samuelba/hotaru/compare/v0.3.0...v0.4.0) (2026-12-03)
+
+
+### Features
+
+* **networks:** show each network's gateway and DNS servers (@samuelba) ([99a896f](https://github.com/samuelba/hotaru/commit/99a896ff619e249c48a6b219222fdafed12bb252))
+* **networks:** watch the machine's networks and follow them (@samuelba) ([08fdc24](https://github.com/samuelba/hotaru/commit/08fdc24bab1be7106868496096063b72751c88ce))
+* **scan:** read printers over IPP, cameras over RTSP, and SMB, RDP and VNC servers (@samuelba) ([9eaf87d](https://github.com/samuelba/hotaru/commit/9eaf87dd2c76b7b795d43d4a195262db1d100e3f))
+* **scan:** search SSDP on each network scanned and flag remote targets (@samuelba) ([e91244e](https://github.com/samuelba/hotaru/commit/e91244e95d49ab0a42dd21a27127d12591ace5ee))
+* **window:** reopen the window at the size it had when it was closed (@samuelba) ([4f9b046](https://github.com/samuelba/hotaru/commit/4f9b046256c7ff7299420575a8fd07773e53385d))
+* **window:** toggle full screen with F11 and quit with Ctrl+Q (@samuelba) ([a0ab9d8](https://github.com/samuelba/hotaru/commit/a0ab9d8322b834c50ea517dac33ec18b06ec4665))
+
+
+### Bug Fixes
+
+* **networks:** list WireGuard links by the subnet routed through them (@samuelba) ([f5c9dc3](https://github.com/samuelba/hotaru/commit/f5c9dc362abe16ca8f3986ac43970a6215803cf5))
+
 ## [0.3.0](https://github.com/samuelba/hotaru/compare/v0.2.2...v0.3.0) (2026-12-02)
 
 
