@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::host::{Host, Mac};
+use crate::host::{Host, Mac, Service};
 use crate::interfaces;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -69,6 +69,8 @@ const CAMERA_VENDORS: &[&str] = &[
     "wyze",
     "arlo",
 ];
+/// Words cameras and recorders put in their RTSP server name or login realm.
+const CAMERA_WORDS: &[&str] = &["camera", "ipcam", "nvr", "dvr"];
 const NAS_VENDORS: &[&str] = &["synology", "qnap", "western digital", "buffalo", "asustor"];
 const SMART_HOME_VENDORS: &[&str] = &[
     "espressif",
@@ -150,6 +152,7 @@ pub fn classify(host: &Host, known: &Known) -> Kind {
         .and_then(|upnp| upnp.device_type.as_deref())
         .unwrap_or_default();
     let model = host.model().unwrap_or_default().to_lowercase();
+    let runs = |wanted: fn(&Service) -> bool| host.services().any(wanted);
 
     if gateway || upnp_kind == "InternetGatewayDevice" {
         return Kind::Router;
@@ -161,6 +164,7 @@ pub fn classify(host: &Host, known: &Known) -> Kind {
         "_pdl-datastream._tcp",
     ]) || open(&[9100, 631])
         || upnp_kind == "Printer"
+        || runs(prints)
     {
         return Kind::Printer;
     }
@@ -180,10 +184,13 @@ pub fn classify(host: &Host, known: &Known) -> Kind {
     if announces(&["_airplay._tcp"]) && !announces(&["_companion-link._tcp"]) {
         return Kind::Tv;
     }
+    if streams_as_camera(host) {
+        return Kind::Camera;
+    }
     if made_by(NAS_VENDORS) || model.contains("nas") || (open(&[5000, 5001]) && open(&[445, 548])) {
         return Kind::Nas;
     }
-    if open(&[554]) || made_by(CAMERA_VENDORS) {
+    if open(&[554]) || made_by(CAMERA_VENDORS) || runs(streams) {
         return Kind::Camera;
     }
     if announces(&[
@@ -204,6 +211,7 @@ pub fn classify(host: &Host, known: &Known) -> Kind {
         "_smb._tcp",
     ]) || open(&[3389, 5900])
         || host.netbios.is_some()
+        || runs(shares_a_desktop)
     {
         return Kind::Computer;
     }
@@ -224,12 +232,49 @@ pub fn classify(host: &Host, known: &Known) -> Kind {
     Kind::Unknown
 }
 
+fn prints(service: &Service) -> bool {
+    matches!(service, Service::Ipp(_))
+}
+
+fn streams(service: &Service) -> bool {
+    matches!(service, Service::Rtsp(_))
+}
+
+/// Whether an RTSP server names a camera maker or calls itself a camera.
+fn streams_as_camera(host: &Host) -> bool {
+    host.services()
+        .filter_map(|service| match service {
+            Service::Rtsp(rtsp) => Some(rtsp),
+            _ => None,
+        })
+        .flat_map(|rtsp| [&rtsp.server, &rtsp.realm])
+        .flatten()
+        .map(|text| text.to_lowercase())
+        .any(|text| {
+            text.split(|c: char| !c.is_alphanumeric()).any(|token| {
+                CAMERA_VENDORS
+                    .iter()
+                    .chain(CAMERA_WORDS)
+                    .any(|word| token.starts_with(word))
+            })
+        })
+}
+
+/// Remote desktops, and file shares that Windows answers.
+fn shares_a_desktop(service: &Service) -> bool {
+    match service {
+        Service::Rdp(_) | Service::Vnc(_) => true,
+        Service::Smb(smb) => smb.windows.is_some(),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
 
     use super::*;
-    use crate::host::{HostPatch, Mdns, Upnp};
+    use crate::host::{HostPatch, Ipp, Mdns, Rtsp, Smb, Upnp, Vnc};
 
     fn host() -> Host {
         Host::new(Ipv4Addr::new(192, 168, 1, 9))
@@ -363,6 +408,59 @@ mod tests {
             classify(&with_ports(&[80]), &Known::default()),
             Kind::Unknown
         );
+    }
+
+    fn serving(ports: &[u16], port: u16, service: Service) -> Host {
+        let mut host = with_ports(ports);
+        host.apply(HostPatch::Service { port, service });
+        host
+    }
+
+    #[test]
+    fn services_decide_on_unusual_ports() {
+        let printer = serving(&[8631], 8631, Service::Ipp(Ipp::default()));
+        assert_eq!(classify(&printer, &Known::default()), Kind::Printer);
+        let stream = serving(&[8554], 8554, Service::Rtsp(Rtsp::default()));
+        assert_eq!(classify(&stream, &Known::default()), Kind::Camera);
+        let vnc = serving(&[5901], 5901, Service::Vnc(Vnc::default()));
+        assert_eq!(classify(&vnc, &Known::default()), Kind::Computer);
+    }
+
+    #[test]
+    fn cameras_that_say_so_are_cameras() {
+        let recorder = serving(
+            &[445, 554, 5000],
+            554,
+            Service::Rtsp(Rtsp {
+                server: Some("Dahua Rtsp Server".to_owned()),
+                ..Rtsp::default()
+            }),
+        );
+        assert_eq!(classify(&recorder, &Known::default()), Kind::Camera);
+        let media = serving(
+            &[445, 554, 5000],
+            554,
+            Service::Rtsp(Rtsp {
+                server: Some("Synology Media Server/Envr".to_owned()),
+                ..Rtsp::default()
+            }),
+        );
+        assert_eq!(classify(&media, &Known::default()), Kind::Nas);
+    }
+
+    #[test]
+    fn windows_shares_are_computers_and_samba_alone_is_not() {
+        let windows = serving(
+            &[445],
+            445,
+            Service::Smb(Smb {
+                windows: Some("10.0 build 22631".to_owned()),
+                ..Smb::default()
+            }),
+        );
+        assert_eq!(classify(&windows, &Known::default()), Kind::Computer);
+        let samba = serving(&[445], 445, Service::Smb(Smb::default()));
+        assert_eq!(classify(&samba, &Known::default()), Kind::Unknown);
     }
 
     #[test]

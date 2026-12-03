@@ -252,7 +252,7 @@ pub fn service_name(port: u16) -> Option<&'static str> {
         443 | 8443 | 9443 => "HTTPS",
         445 => "SMB",
         548 => "AFP",
-        554 => "RTSP",
+        554 | 8554 => "RTSP",
         631 => "IPP",
         993 => "IMAPS",
         995 => "POP3S",

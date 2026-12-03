@@ -90,7 +90,7 @@ package added: the banner offers the command to copy, such as `sudo apt update &
 | **Names** | Reverse DNS, mDNS/Bonjour (“Living Room TV”), UPnP descriptions and NetBIOS names. |
 | **Vendors and types** | The maker from the hardware address (IEEE registry, bundled), and a guess at what the device is: router, printer, NAS, TV, speaker, camera, phone, computer, smart home. |
 | **Ports** | Presets from *Quick* to *1–1024*, or your own list such as `22,80,8000-8100`, which you can name and keep in the port menu. Ports that do not answer at all are listed as filtered. |
-| **Services** | Web page titles and servers, TLS certificates (who issued them, when they expire), SSH versions and other greetings. |
+| **Services** | Web page titles and servers, TLS certificates (who issued them, when they expire), SSH versions and other greetings. Printers name their model and location over IPP, and cameras their server and model over RTSP. File shares give their SMB version, computer name and Windows version. Remote desktops say whether RDP requires NLA and which certificate it presents, and VNC lists the ways it lets clients in, with a warning when no password is needed. |
 | **What changed** | Each finished scan is kept. The next scan of the same targets marks devices that are **New**, **Gone**, **Moved** to another address, or whose **Ports** changed. |
 | **Compare scans** | Open a past scan, then press ⇄ on another scan of the same targets to see the newer one against the older, with the same badges. The details list the ports that opened and closed, and how the older scan saw a device that is gone, moved or new. Clear the history from the sidebar. |
 

@@ -1,5 +1,5 @@
 //! A small HTTP/1.0 client: enough to read a status, a few headers and a page title from a
-//! device's web interface or a UPnP description.
+//! device's web interface or a UPnP description. RTSP and IPP share its framing.
 
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
@@ -14,7 +14,16 @@ const IDLE: std::time::Duration = std::time::Duration::from_millis(1500);
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
+}
+
+/// How the end of a response that announces no length is found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lengthless {
+    /// The body runs until the server closes, as in HTTP/1.0.
+    UntilClose,
+    /// There is no body, as in RTSP.
+    Empty,
 }
 
 impl Response {
@@ -25,11 +34,15 @@ impl Response {
             .map(|(_, value)| value.as_str())
     }
 
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
     pub fn into_http(self) -> Http {
         Http {
             status: self.status,
             server: self.header("server").map(|server| clip(server, 80)),
-            title: title(&self.body),
+            title: title(&self.text()),
             tls: None,
         }
     }
@@ -42,58 +55,130 @@ pub async fn get<S: AsyncRead + AsyncWrite + Unpin>(
     path: &str,
 ) -> Option<Response> {
     let request = format!(
-        "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: hotaru/{}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
-        env!("CARGO_PKG_VERSION")
+        "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: {}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+        user_agent()
     );
-    stream.write_all(request.as_bytes()).await.ok()?;
+    parse(&exchange(stream, request.as_bytes(), Lengthless::UntilClose).await?)
+}
+
+pub fn user_agent() -> String {
+    format!("hotaru/{}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Sends `request` over `stream` and reads the raw response.
+pub async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    request: &[u8],
+    lengthless: Lengthless,
+) -> Option<Vec<u8>> {
+    stream.write_all(request).await.ok()?;
     let mut raw = Vec::new();
     let mut chunk = [0; 4096];
     // Devices that keep the connection open despite `Connection: close` still sent what
     // matters: reading stops at the announced length, or when nothing more arrives for a while.
-    while raw.len() < MAX_RESPONSE && !complete(&raw) {
+    while raw.len() < MAX_RESPONSE && !complete(&raw, lengthless) {
         match tokio::time::timeout(IDLE, stream.read(&mut chunk)).await {
             Ok(Ok(length)) if length > 0 => raw.extend_from_slice(&chunk[..length]),
             _ => break,
         }
     }
-    parse(&raw)
+    (!raw.is_empty()).then_some(raw)
 }
 
-/// Whether `raw` holds the whole response its `Content-Length` announces.
-fn complete(raw: &[u8]) -> bool {
-    let Some(end) = raw.windows(4).position(|window| window == b"\r\n\r\n") else {
+fn head_end(raw: &[u8]) -> Option<usize> {
+    raw.windows(4).position(|window| window == b"\r\n\r\n")
+}
+
+/// Whether `raw` holds the whole response.
+fn complete(raw: &[u8], lengthless: Lengthless) -> bool {
+    let Some(end) = head_end(raw) else {
         return false;
     };
     let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
-    head.lines()
-        .find_map(|line| line.strip_prefix("content-length:"))
-        .and_then(|length| length.trim().parse::<usize>().ok())
-        .is_some_and(|length| raw.len() >= end + 4 + length)
+    let header = |name: &str| {
+        head.lines()
+            .find_map(|line| line.strip_prefix(name))
+            .map(str::trim)
+    };
+    let body = &raw[end + 4..];
+    if let Some(length) = header("content-length:").and_then(|length| length.parse::<usize>().ok())
+    {
+        body.len() >= length
+    } else if header("transfer-encoding:").is_some_and(|coding| coding.contains("chunked")) {
+        chunks(body).1
+    } else {
+        lengthless == Lengthless::Empty
+    }
 }
 
+/// Reads an HTTP response.
 pub fn parse(raw: &[u8]) -> Option<Response> {
-    let text = String::from_utf8_lossy(raw);
-    let (head, body) = text
-        .split_once("\r\n\r\n")
-        .or_else(|| text.split_once("\n\n"))
-        .unwrap_or((&text, ""));
+    parse_as(raw, "HTTP/")
+}
+
+/// Reads a response whose status line starts with `protocol`, such as `RTSP/`.
+pub fn parse_as(raw: &[u8], protocol: &str) -> Option<Response> {
+    let (head, body) = match head_end(raw) {
+        Some(end) => (&raw[..end], &raw[end + 4..]),
+        None => raw
+            .windows(2)
+            .position(|window| window == b"\n\n")
+            .map_or((raw, &[][..]), |end| (&raw[..end], &raw[end + 2..])),
+    };
+    let head = String::from_utf8_lossy(head);
     let mut lines = head.lines();
     let status_line = lines.next()?;
-    if !status_line.starts_with("HTTP/") {
+    if !status_line.starts_with(protocol) {
         return None;
     }
     let status = status_line.split_whitespace().nth(1)?.parse().ok()?;
-    let headers = lines
+    let headers: Vec<(String, String)> = lines
         .filter_map(|line| {
             let (key, value) = line.split_once(':')?;
             Some((key.trim().to_owned(), value.trim().to_owned()))
         })
         .collect();
+    let chunked = headers.iter().any(|(key, value)| {
+        key.eq_ignore_ascii_case("transfer-encoding")
+            && value.to_ascii_lowercase().contains("chunked")
+    });
     Some(Response {
         status,
         headers,
-        body: body.to_owned(),
+        body: if chunked {
+            dechunk(body)
+        } else {
+            body.to_vec()
+        },
     })
+}
+
+/// The body of a chunked response, as far as it arrived.
+fn dechunk(raw: &[u8]) -> Vec<u8> {
+    chunks(raw).0
+}
+
+/// The data of the chunks in `raw`, and whether the last chunk and its trailers arrived.
+fn chunks(mut raw: &[u8]) -> (Vec<u8>, bool) {
+    let mut body = Vec::new();
+    while let Some(line_end) = raw.windows(2).position(|window| window == b"\r\n") {
+        let size = String::from_utf8_lossy(&raw[..line_end]);
+        let Ok(size) = usize::from_str_radix(size.split(';').next().unwrap_or("").trim(), 16)
+        else {
+            break;
+        };
+        let data = &raw[line_end + 2..];
+        if size == 0 {
+            let finished = data.starts_with(b"\r\n") || head_end(data).is_some();
+            return (body, finished);
+        }
+        body.extend_from_slice(&data[..size.min(data.len())]);
+        let Some(rest) = data.get(size..).and_then(|rest| rest.get(2..)) else {
+            break;
+        };
+        raw = rest;
+    }
+    (body, false)
 }
 
 /// The page's `<title>`, tidied.
@@ -159,13 +244,41 @@ mod tests {
 
     #[test]
     fn responses_end_at_their_announced_length() {
+        let close = Lengthless::UntilClose;
         assert!(!complete(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc"
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc",
+            close
         ));
         assert!(complete(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde"
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde",
+            close
         ));
-        assert!(!complete(b"HTTP/1.1 200 OK\r\n\r\nabcde"));
+        assert!(!complete(b"HTTP/1.1 200 OK\r\n\r\nabcde", close));
+        assert!(complete(
+            b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n",
+            Lengthless::Empty
+        ));
+        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n";
+        assert!(!complete(chunked, close));
+        assert!(complete(&[&chunked[..], b"0\r\n\r\n"].concat(), close));
+    }
+
+    #[test]
+    fn chunked_bodies_are_joined() {
+        let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=y\r\nde\r\n0\r\n\r\n";
+        assert_eq!(parse(raw).unwrap().body, b"abcde");
+        assert_eq!(dechunk(b"5\r\nab"), b"ab");
+        assert_eq!(dechunk(b"zz\r\n"), b"");
+        assert_eq!(dechunk(b"ffffffffffffffff\r\nabc"), b"abc");
+        assert_eq!(chunks(b"3\r\n0\r\n\r\n\r\n"), (b"0\r\n".to_vec(), false));
+        assert!(chunks(b"3\r\nabc\r\n0;x=y\r\nExpires: 0\r\n\r\n").1);
+    }
+
+    #[test]
+    fn other_protocols_share_the_framing() {
+        let raw = b"RTSP/1.0 401 Unauthorized\r\nCSeq: 2\r\n\r\n";
+        assert_eq!(parse_as(raw, "RTSP/").unwrap().status, 401);
+        assert_eq!(parse(raw), None);
     }
 
     #[tokio::test]
