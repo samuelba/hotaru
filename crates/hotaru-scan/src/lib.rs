@@ -2,6 +2,7 @@
 
 pub mod device;
 pub mod discover;
+mod dns_servers;
 pub mod engine;
 pub mod export;
 pub mod history;

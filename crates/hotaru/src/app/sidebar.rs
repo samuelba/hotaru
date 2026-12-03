@@ -8,7 +8,7 @@ use iced::widget::space as spacer;
 use iced::widget::{Column, button, column, container, row, scrollable, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
-use super::{App, Card, Message, style, view};
+use super::{App, Card, Message, networks, style, view};
 
 const WIDTH: f32 = 250.0;
 const PAST_SCANS: usize = 15;
@@ -37,15 +37,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
         } else {
             Icon::Network
         };
-        let detail = match network.gateway {
-            Some(gateway) => format!("{target} · via {gateway}"),
-            None => target.clone(),
-        };
         list = list.push(entry(
             palette,
             icon,
             network.interface.clone(),
-            detail,
+            networks::details(network),
             current == target,
             Message::UseNetwork(target.clone()),
             None,
@@ -61,7 +57,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             palette,
             Icon::Bookmark,
             range.name.clone(),
-            range.targets.clone(),
+            vec![range.targets.clone()],
             current == range.targets,
             Message::UseRange(index),
             Some(Action {
@@ -123,7 +119,11 @@ fn history<'a>(app: &'a App, mut list: Column<'a, Message>) -> Column<'a, Messag
             palette,
             Icon::History,
             view::date(snapshot.taken),
-            format!("{} · {} up", snapshot.targets, snapshot.hosts.len()),
+            vec![format!(
+                "{} · {} up",
+                snapshot.targets,
+                snapshot.hosts.len()
+            )],
             is_shown,
             Message::ShowPast(index),
             compare,
@@ -172,7 +172,7 @@ fn entry<'a>(
     palette: Palette,
     icon: Icon,
     title: String,
-    detail: String,
+    details: Vec<String>,
     current: bool,
     on_press: Message,
     action: Option<Action>,
@@ -182,16 +182,17 @@ fn entry<'a>(
     } else {
         palette.muted
     };
-    let label = column![
-        text(title).size(13).wrapping(text::Wrapping::None),
-        text(detail)
-            .size(11)
-            .style(style::muted(palette))
-            .wrapping(text::Wrapping::None),
-    ]
-    .spacing(2)
-    .width(Length::Fill)
-    .clip(true);
+    let label = column![text(title).size(13).wrapping(text::Wrapping::None)]
+        .extend(details.into_iter().map(|detail| {
+            text(detail)
+                .size(11)
+                .style(style::muted(palette))
+                .wrapping(text::Wrapping::None)
+                .into()
+        }))
+        .spacing(2)
+        .width(Length::Fill)
+        .clip(true);
     let mut content = row![style::icon(icon, 15.0, tone), label]
         .spacing(space::S)
         .align_y(Alignment::Center);

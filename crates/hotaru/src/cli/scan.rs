@@ -181,8 +181,14 @@ pub fn networks() {
             .gateway
             .map(|gateway| format!("  via {gateway}"))
             .unwrap_or_default();
+        let dns = if network.dns.is_empty() {
+            String::new()
+        } else {
+            let servers: Vec<String> = network.dns.iter().map(ToString::to_string).collect();
+            format!("  DNS {}", servers.join(", "))
+        };
         println!(
-            "{:<12} {}/{}  → {}{gateway}",
+            "{:<12} {}/{}  → {}{gateway}{dns}",
             network.interface,
             network.address,
             network.prefix,
