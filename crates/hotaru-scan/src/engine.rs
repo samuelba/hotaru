@@ -3,7 +3,7 @@
 //! arrive.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -79,12 +79,20 @@ pub struct ScanSpec {
     pub options: Options,
 }
 
+/// What to tell the user about [`Warning::Remote`].
+pub const REMOTE_NOTE: &str = "None of these addresses are on this machine's networks, so a \
+    router stands between: hardware addresses, vendors and the names devices announce on their \
+    own network stay unknown.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
     /// Pings need `net.ipv4.ping_group_range` to include the user's group; knocks stand in.
     IcmpUnavailable,
     /// A host name that did not resolve.
     Unresolved(String),
+    /// None of the targets are on this machine's networks, so a router stands between: their
+    /// hardware addresses and what devices announce by multicast stay out of reach.
+    Remote,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -294,6 +302,16 @@ async fn sweep(mut spec: ScanSpec, events: mpsc::Sender<ScanEvent>) {
         }
     }
     let machine = interfaces::Machine::read();
+    if !addresses.is_empty() && !machine.is_local(&spec.targets) {
+        let _ = events.send(ScanEvent::Warning(Warning::Remote)).await;
+    }
+    // Multicast stays on its link, so the SSDP search goes out on each network scanned.
+    let ssdp_from: Vec<Ipv4Addr> = machine
+        .networks
+        .iter()
+        .filter(|network| network.covered_by(&spec.targets))
+        .map(|network| network.address)
+        .collect();
     let own = machine.own_addresses();
     let links: Vec<Link> = machine
         .links
@@ -320,11 +338,13 @@ async fn sweep(mut spec: ScanSpec, events: mpsc::Sender<ScanEvent>) {
         }))
     };
     let (announced, announcements) = mpsc::channel(256);
-    let discovery = context
-        .spec
-        .options
-        .discovery
-        .then(|| AbortOnDrop(tokio::spawn(discover::listen(DISCOVERY_WINDOW, announced))));
+    let discovery = context.spec.options.discovery.then(|| {
+        AbortOnDrop(tokio::spawn(discover::listen(
+            DISCOVERY_WINDOW,
+            ssdp_from,
+            announced,
+        )))
+    });
     let mut forward = forward_announcements(context.clone(), links.clone(), announcements);
 
     let mut enrichment = JoinSet::new();

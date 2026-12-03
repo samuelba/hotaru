@@ -16,8 +16,21 @@ const PAST_SCANS: usize = 15;
 pub fn view(app: &App) -> Element<'_, Message> {
     let palette = app.palette;
     let current = app.targets.trim();
-    let mut list = column![section(palette, "Networks")].spacing(space::XS);
-    for (index, network) in app.networks.iter().enumerate() {
+    let mut list = column![
+        row![
+            section(palette, "Networks"),
+            spacer::horizontal(),
+            small_icon_button(
+                Icon::Refresh,
+                "Look for networks again",
+                palette,
+                Some(Message::RefreshNetworks)
+            ),
+        ]
+        .align_y(Alignment::Center)
+    ]
+    .spacing(space::XS);
+    for network in &app.networks {
         let target = network.target().to_string();
         let icon = if network.wireless {
             Icon::Wifi
@@ -34,7 +47,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             network.interface.clone(),
             detail,
             current == target,
-            Message::UseNetwork(index),
+            Message::UseNetwork(target.clone()),
             None,
         ));
     }

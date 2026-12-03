@@ -52,6 +52,7 @@ impl Sort {
 }
 
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // independent facts about one scan, not states
 pub struct Results {
     pub hosts: IndexMap<IpAddr, Host>,
     /// The targets as typed and the ports as keyed, which tie scans together in the history.
@@ -65,6 +66,8 @@ pub struct Results {
     pub cancelled: bool,
     pub icmp_unavailable: bool,
     pub unresolved: Vec<String>,
+    /// None of the targets are on this machine's networks.
+    pub remote: bool,
     /// The scan to compare with: the last one of the same targets, or one picked in the history.
     pub previous: Option<Snapshot>,
     pub changes: BTreeMap<IpAddr, Change>,
@@ -146,6 +149,7 @@ impl Results {
             }
             ScanEvent::Warning(Warning::IcmpUnavailable) => self.icmp_unavailable = true,
             ScanEvent::Warning(Warning::Unresolved(name)) => self.unresolved.push(name),
+            ScanEvent::Warning(Warning::Remote) => self.remote = true,
             ScanEvent::Finished { elapsed, cancelled } => self.finish(elapsed, cancelled),
         }
     }

@@ -6,12 +6,10 @@ use std::io;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use netlink_packet_core::{NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload};
 use netlink_packet_route::neighbour::{
     NeighbourAddress, NeighbourAttribute, NeighbourCacheInfo, NeighbourMessage, NeighbourState,
 };
 use netlink_packet_route::{AddressFamily, RouteNetlinkMessage};
-use netlink_sys::{Socket, SocketAddr, protocols::NETLINK_ROUTE};
 
 use crate::host::Mac;
 
@@ -106,62 +104,21 @@ fn quiet(info: &NeighbourCacheInfo) -> Duration {
 
 /// Both tables at once: an unspecified family asks for every family.
 fn dump() -> io::Result<Vec<NeighbourMessage>> {
-    let mut socket = Socket::new(NETLINK_ROUTE)?;
-    socket.bind_auto()?;
-    socket.connect(&SocketAddr::new(0, 0))?;
     let mut request = NeighbourMessage::default();
     request.header.family = AddressFamily::Unspec;
-    let mut message = NetlinkMessage::from(RouteNetlinkMessage::GetNeighbour(request));
-    message.header.flags = NLM_F_REQUEST | NLM_F_DUMP;
-    message.finalize();
-    let mut buffer = vec![0; message.buffer_len()];
-    message.serialize(&mut buffer);
-    socket.send(&buffer, 0)?;
-
-    let mut entries = Vec::new();
-    loop {
-        let (datagram, _) = socket.recv_from_full()?;
-        if read_datagram(&datagram, &mut entries)? {
-            return Ok(entries);
-        }
-    }
-}
-
-/// Collects the entries of one datagram; true once the dump is done.
-fn read_datagram(mut datagram: &[u8], entries: &mut Vec<NeighbourMessage>) -> io::Result<bool> {
-    while datagram.len() >= 4 {
-        let length = u32::from_ne_bytes([datagram[0], datagram[1], datagram[2], datagram[3]]);
-        let length = usize::try_from(length).unwrap_or(usize::MAX);
-        let message = datagram
-            .get(..length)
-            .filter(|_| length > 0)
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "truncated netlink message")
-            })?;
-        let message = NetlinkMessage::<RouteNetlinkMessage>::deserialize(message)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        match message.payload {
-            NetlinkPayload::Done(_) => return Ok(true),
-            NetlinkPayload::Error(error) if error.code.is_some() => {
-                return Err(io::Error::other(error.to_string()));
-            }
-            NetlinkPayload::InnerMessage(RouteNetlinkMessage::NewNeighbour(entry)) => {
-                entries.push(entry);
-            }
-            _ => {}
-        }
-        datagram = datagram
-            .get(length.next_multiple_of(4)..)
-            .unwrap_or_default();
-    }
-    Ok(false)
+    let entries = crate::netlink::dump(RouteNetlinkMessage::GetNeighbour(request))?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            RouteNetlinkMessage::NewNeighbour(entry) => Some(entry),
+            _ => None,
+        })
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
-
-    use netlink_packet_core::{DoneMessage, NetlinkHeader};
 
     use super::*;
 
@@ -276,32 +233,6 @@ mod tests {
                 quiet_for: Some(Duration::from_millis(1500)),
             })
         );
-    }
-
-    #[test]
-    fn a_dump_reads_until_done() {
-        let serialize = |payload| {
-            let mut message = NetlinkMessage::new(NetlinkHeader::default(), payload);
-            message.finalize();
-            let mut bytes = vec![0; message.buffer_len()];
-            message.serialize(&mut bytes);
-            bytes
-        };
-        let new = |state| {
-            NetlinkPayload::InnerMessage(RouteNetlinkMessage::NewNeighbour(message(
-                [10, 0, 0, 1],
-                Some([1; 6]),
-                state,
-            )))
-        };
-        let mut datagram = serialize(new(NeighbourState::Reachable));
-        datagram.extend(serialize(new(NeighbourState::Stale)));
-        let mut entries = Vec::new();
-        assert!(!read_datagram(&datagram, &mut entries).unwrap());
-        assert_eq!(entries.len(), 2);
-        let done = serialize(NetlinkPayload::Done(DoneMessage::default()));
-        assert!(read_datagram(&done, &mut entries).unwrap());
-        assert!(read_datagram(&datagram[..10], &mut entries).is_err());
     }
 
     #[test]

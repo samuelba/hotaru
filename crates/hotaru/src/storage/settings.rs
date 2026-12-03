@@ -10,6 +10,7 @@ const FILE: &str = "settings.ron";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools)] // independent choices of the user, not states
 pub struct Settings {
     pub scan: Options,
     pub ports: Ports,
@@ -19,6 +20,8 @@ pub struct Settings {
     pub port_lists: Vec<PortList>,
     /// What was scanned last, to offer again.
     pub last_targets: Option<String>,
+    /// The last targets were a network of this machine, to be replaced when it is on another.
+    pub last_was_network: bool,
     pub columns: Vec<Column>,
     pub filter: Filter,
     pub appearance: Appearance,
@@ -39,6 +42,7 @@ impl Default for Settings {
             custom_ports: "22,80,443".to_owned(),
             port_lists: Vec::new(),
             last_targets: None,
+            last_was_network: false,
             columns: Column::DEFAULT.to_vec(),
             filter: Filter::Alive,
             appearance: Appearance::System,

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
+use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 
@@ -23,12 +24,35 @@ fn search(target: &str) -> String {
     )
 }
 
-/// Searches for `window`, sending what each device says about itself.
-pub async fn discover(window: Duration, found: mpsc::Sender<(Ipv4Addr, Upnp)>) {
-    let socket = match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await {
+/// Searches for `window` from each of the addresses `from`, sending what each device says about
+/// itself. The kernel would send a multicast search only out of the interface with the default
+/// route, so each address gets its own socket that sends out of its interface.
+pub async fn discover(
+    window: Duration,
+    from: Vec<Ipv4Addr>,
+    found: mpsc::Sender<(Ipv4Addr, Upnp)>,
+) {
+    futures::future::join_all(
+        from.into_iter()
+            .map(|address| search_from(address, window, found.clone())),
+    )
+    .await;
+}
+
+/// A socket on `address` whose multicast leaves through the interface that has it.
+fn socket(address: Ipv4Addr) -> std::io::Result<UdpSocket> {
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_multicast_if_v4(&address)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&SocketAddr::from((address, 0)).into())?;
+    UdpSocket::from_std(socket.into())
+}
+
+async fn search_from(address: Ipv4Addr, window: Duration, found: mpsc::Sender<(Ipv4Addr, Upnp)>) {
+    let socket = match socket(address) {
         Ok(socket) => socket,
         Err(error) => {
-            tracing::info!(%error, "SSDP is not available");
+            tracing::info!(%error, %address, "SSDP is not available");
             return;
         }
     };
@@ -174,9 +198,28 @@ mod tests {
     async fn a_short_search_ends_on_time() {
         let (found, mut results) = mpsc::channel(8);
         let started = std::time::Instant::now();
-        discover(Duration::from_millis(200), found).await;
+        let mut from: Vec<Ipv4Addr> = crate::interfaces::networks()
+            .iter()
+            .map(|network| network.address)
+            .collect();
+        // Not this machine's, so its search cannot start and ends at once.
+        from.push(Ipv4Addr::new(192, 0, 2, 1));
+        discover(Duration::from_millis(200), from, found).await;
         assert!(started.elapsed() < DESCRIPTION_TIMEOUT + Duration::from_secs(2));
         while results.try_recv().is_ok() {}
+    }
+
+    #[tokio::test]
+    async fn searches_leave_from_their_address() {
+        let socket = socket(Ipv4Addr::LOCALHOST).unwrap();
+        assert_eq!(
+            socket.local_addr().unwrap().ip(),
+            std::net::IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+        assert_eq!(
+            socket2::SockRef::from(&socket).multicast_if_v4().unwrap(),
+            Ipv4Addr::LOCALHOST
+        );
     }
 
     #[test]

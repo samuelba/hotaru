@@ -380,6 +380,14 @@ impl App {
                 vec![],
             ));
         }
+        if self.results.remote {
+            banners = banners.push(banner(
+                Icon::Info,
+                palette.accent,
+                hotaru_scan::REMOTE_NOTE.to_owned(),
+                vec![],
+            ));
+        }
         banners.into()
     }
 

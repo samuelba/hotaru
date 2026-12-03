@@ -3,6 +3,7 @@
 
 mod cards;
 mod detail;
+mod networks;
 mod options;
 #[cfg(test)]
 mod preview;
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant};
 use hotaru_scan::device::Known;
 use hotaru_scan::export::{self, Format, Row};
 use hotaru_scan::history::Snapshot;
-use hotaru_scan::interfaces::{self, Network};
+use hotaru_scan::interfaces::Network;
 use hotaru_scan::{Mac, ScanEvent, ScanSpec, Targets};
 use hotaru_ui::{Palette, Scheme};
 use iced::keyboard::{self, Key, key::Named};
@@ -35,6 +36,7 @@ use crate::storage::history;
 use crate::storage::inventory::Inventory;
 use crate::storage::ranges::{self, Range};
 use crate::storage::settings::{Appearance, Filter, Ports, Settings};
+use crate::storage::window::Geometry;
 use scan::{Results, Sort, SortKey};
 
 pub use cards::Setting;
@@ -42,11 +44,14 @@ pub use cards::Setting;
 const SEARCH: &str = "search";
 const TARGETS: &str = "targets";
 const LIVE_PING_SAMPLES: usize = 60;
+const MIN_SIZE: iced::Size = iced::Size::new(880.0, 540.0);
 
 /// Opens the window, activated with the launcher's `token` so the launch is seen as done.
 pub fn run(token: Option<String>) -> iced::Result {
+    let geometry = Geometry::load();
     let boot = move || {
-        let (app, task) = App::new();
+        let (mut app, task) = App::new();
+        app.geometry = geometry;
         let raised = token
             .clone()
             .map_or_else(Task::none, |token| raise(Some(token)));
@@ -58,8 +63,11 @@ pub fn run(token: Option<String>) -> iced::Result {
         .subscription(App::subscription)
         .antialiasing(true)
         .window(window::Settings {
-            size: iced::Size::new(1280.0, 800.0),
-            min_size: Some(iced::Size::new(880.0, 540.0)),
+            size: iced::Size::new(geometry.width, geometry.height).max(MIN_SIZE),
+            min_size: Some(MIN_SIZE),
+            maximized: geometry.maximized,
+            // The window closes itself once its size is saved.
+            exit_on_close_request: false,
             platform_specific: window::settings::PlatformSpecific {
                 application_id: crate::APP_ID.to_owned(),
                 ..Default::default()
@@ -83,6 +91,20 @@ fn raise(token: Option<String>) -> Task<Message> {
             })
         }
         None => window::gain_focus(id),
+    })
+}
+
+/// Puts the window in full screen, or takes it out.
+fn toggle_fullscreen() -> Task<Message> {
+    window::latest().and_then(|id| {
+        window::mode(id).then(move |mode| {
+            let next = if mode == window::Mode::Fullscreen {
+                window::Mode::Windowed
+            } else {
+                window::Mode::Fullscreen
+            };
+            window::set_mode(id, next)
+        })
     })
 }
 
@@ -119,7 +141,12 @@ pub enum Message {
     Filter(Filter),
     Search(String),
     ToggleSidebar,
-    UseNetwork(usize),
+    /// Puts this network's targets on the target line.
+    UseNetwork(String),
+    /// The machine's networks, read again after the kernel announced a change.
+    NetworksChanged(Vec<Network>),
+    /// Reads the machine's networks again, as asked.
+    RefreshNetworks,
     UseRange(usize),
     RemoveRange(String),
     /// Shows this past scan, or goes back when it already is on screen.
@@ -153,6 +180,12 @@ pub enum Message {
     Ipc(Request),
     SystemScheme(Scheme),
     Key(keyboard::Key, keyboard::Modifiers),
+    /// The window took this size; whether it is maximized or full screen is asked next.
+    Resized(window::Id, iced::Size),
+    /// The window's size, whether it is maximized, and whether it is full screen.
+    Sized(iced::Size, bool, bool),
+    /// The user closes the window.
+    CloseRequested(window::Id),
     Tick,
     DismissToast,
     Release(updates::Event),
@@ -172,6 +205,7 @@ pub struct LivePing {
     pub samples: VecDeque<Option<f32>>,
 }
 
+#[allow(clippy::struct_excessive_bools)] // independent switches of the window, not states
 pub struct App {
     settings: Settings,
     system_scheme: Option<Scheme>,
@@ -180,6 +214,8 @@ pub struct App {
     targets: String,
     parsed: Result<Targets, String>,
     networks: Vec<Network>,
+    /// The targets are a network as the sidebar offers it, so they change with the network.
+    following: bool,
     known: Known,
     ranges: Vec<Range>,
     history: Vec<Snapshot>,
@@ -206,6 +242,8 @@ pub struct App {
     toast: Option<Toast>,
     live_ping: Option<LivePing>,
     updates: updates::Updates,
+    /// The window's size, saved when it closes.
+    geometry: Geometry,
 }
 
 impl std::fmt::Debug for App {
@@ -219,15 +257,12 @@ impl std::fmt::Debug for App {
 impl App {
     fn new() -> (Self, Task<Message>) {
         let settings = Settings::load();
-        let networks: Vec<Network> = interfaces::networks()
-            .into_iter()
-            .filter(|network| !is_virtual(&network.interface))
-            .collect();
-        let targets = settings
-            .last_targets
-            .clone()
-            .or_else(|| networks.first().map(|network| network.target().to_string()))
-            .unwrap_or_default();
+        let networks = networks::current();
+        let (targets, following) = networks::initial(
+            settings.last_targets.as_deref(),
+            settings.last_was_network,
+            &networks,
+        );
         let card = (!settings.notice_read).then_some(Card::Notice);
         let palette = Palette::DARK;
         let mut app = Self {
@@ -238,6 +273,7 @@ impl App {
             targets,
             known: Known::detect(),
             networks,
+            following,
             ranges: ranges::load(),
             history: history::load(),
             inventory: Inventory::load(),
@@ -259,6 +295,7 @@ impl App {
             toast: None,
             live_ping: None,
             updates: updates::Updates::default(),
+            geometry: Geometry::default(),
             settings,
         };
         app.restyle();
@@ -294,6 +331,9 @@ impl App {
         let mut subscriptions = vec![
             Subscription::run(ipc::requests).map(Message::Ipc),
             Subscription::run(appearance::changes).map(Message::SystemScheme),
+            Subscription::run(networks::changes).map(Message::NetworksChanged),
+            window::resize_events().map(|(id, size)| Message::Resized(id, size)),
+            window::close_requests().map(Message::CloseRequested),
             keyboard::listen().filter_map(|event| match event {
                 keyboard::Event::KeyPressed { key, modifiers, .. } => {
                     Some(Message::Key(key, modifiers))
@@ -363,12 +403,9 @@ impl App {
                 self.settings.sidebar = !self.settings.sidebar;
                 self.settings.save();
             }
-            Message::UseNetwork(index) => {
-                if let Some(network) = self.networks.get(index) {
-                    let text = network.target().to_string();
-                    return self.update(Message::TargetsEdited(text));
-                }
-            }
+            Message::UseNetwork(targets) => return self.update(Message::TargetsEdited(targets)),
+            Message::NetworksChanged(networks) => self.networks_changed(networks, false),
+            Message::RefreshNetworks => self.networks_changed(networks::current(), true),
             Message::UseRange(index) => {
                 if let Some(range) = self.ranges.get(index) {
                     let text = range.targets.clone();
@@ -503,6 +540,21 @@ impl App {
                 self.restyle();
             }
             Message::Key(key, modifiers) => return self.key(&key, modifiers),
+            Message::Resized(id, size) => {
+                return window::mode(id).then(move |mode| {
+                    let fullscreen = mode == window::Mode::Fullscreen;
+                    window::is_maximized(id)
+                        .map(move |maximized| Message::Sized(size, maximized, fullscreen))
+                });
+            }
+            Message::Sized(size, maximized, fullscreen) => {
+                self.geometry
+                    .resized(size.width, size.height, maximized, fullscreen);
+            }
+            Message::CloseRequested(id) => {
+                self.geometry.save();
+                return window::close(id);
+            }
             Message::Tick => {
                 if self
                     .toast
@@ -525,7 +577,29 @@ impl App {
 
     fn set_targets(&mut self, text: String) {
         self.parsed = parse(&text);
+        self.following = networks::is_network(&text, &self.networks);
         self.targets = text;
+    }
+
+    /// Lists the `networks` the machine is on now. When the targets were a network the machine
+    /// left, they move to the default one. Only a refresh the user `asked` for says when nothing
+    /// changed.
+    fn networks_changed(&mut self, networks: Vec<Network>, asked: bool) {
+        if networks == self.networks {
+            if asked {
+                self.notify("The networks are as listed.".to_owned(), false);
+            }
+            return;
+        }
+        self.networks = networks;
+        let Some(targets) = networks::follow(&self.targets, self.following, &self.networks) else {
+            return;
+        };
+        if let Some(network) = self.networks.first() {
+            let note = format!("Now on {}: {targets}", network.interface);
+            self.notify(note, false);
+        }
+        self.set_targets(targets);
     }
 
     fn scan(&mut self, confirmed: bool) -> Task<Message> {
@@ -553,6 +627,7 @@ impl App {
         let previous = history::previous(&self.history, &text).cloned();
         self.results = Results::new(text, self.settings.port_key(), previous);
         self.settings.last_targets = Some(self.targets.trim().to_owned());
+        self.settings.last_was_network = self.following;
         self.settings.save();
         self.known = Known::detect();
         self.generation += 1;
@@ -804,6 +879,7 @@ impl App {
                 }
             }
             Key::Named(Named::F5) => return self.scan(false),
+            Key::Named(Named::F11) => return toggle_fullscreen(),
             Key::Named(Named::ArrowDown | Named::ArrowUp) if self.card.is_none() => {
                 let down = matches!(key.as_ref(), Key::Named(Named::ArrowDown));
                 self.step_selection(down);
@@ -821,6 +897,10 @@ impl App {
                 }
             }
             Key::Character(",") if modifiers.command() => self.card = Some(Card::Settings),
+            // Closes like the window's close button, so its size is saved.
+            Key::Character("q") if modifiers.command() => {
+                return window::latest().and_then(|id| Task::done(Message::CloseRequested(id)));
+            }
             _ => {}
         }
         Task::none()
@@ -840,14 +920,6 @@ impl App {
             self.select(Some(ip));
         }
     }
-}
-
-/// Bridges for containers and virtual machines, which only clutter the sidebar.
-fn is_virtual(interface: &str) -> bool {
-    const PREFIXES: &[&str] = &[
-        "br-", "docker", "veth", "virbr", "podman", "cni", "flannel", "lxc", "lxd", "vnet", "kube",
-    ];
-    PREFIXES.iter().any(|prefix| interface.starts_with(prefix))
 }
 
 fn parse(text: &str) -> Result<Targets, String> {

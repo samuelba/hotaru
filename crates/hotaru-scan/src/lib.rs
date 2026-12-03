@@ -9,6 +9,7 @@ pub mod host;
 pub mod icmp;
 pub mod interfaces;
 pub mod neighbours;
+mod netlink;
 pub mod oui;
 pub mod ports;
 pub mod probe;
@@ -18,7 +19,7 @@ pub mod services;
 pub mod targets;
 pub mod wol;
 
-pub use engine::{Options, ScanEvent, ScanSpec, Warning, scan};
+pub use engine::{Options, REMOTE_NOTE, ScanEvent, ScanSpec, Warning, scan};
 pub use host::{Host, HostPatch, Mac};
 pub use ports::{PortSet, Preset};
 pub use targets::{Target, Targets};
