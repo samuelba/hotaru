@@ -3,7 +3,7 @@
 
 use hotaru_scan::device::{self, Kind};
 use hotaru_scan::history::Change;
-use hotaru_scan::host::{Ipv6Scope, Service, Tls};
+use hotaru_scan::host::{Ipp, Ipv6Scope, RdpSecurity, Rtsp, Service, Smb, Tls, Vnc};
 use hotaru_scan::{Host, ports};
 use hotaru_ui::icon::Icon;
 use hotaru_ui::widget::{icon_button, secondary_button, small_icon_button};
@@ -406,6 +406,10 @@ fn services<'a>(app: &'a App, host: &'a Host, rows: &[(u16, PortState)]) -> Elem
                 entry = entry
                     .push(row![text("").width(56), style::badge(note, tone)].spacing(space::S));
             }
+            if let Some((note, tone)) = exposure(palette, service) {
+                entry = entry
+                    .push(row![text("").width(56), style::badge(note, tone)].spacing(space::S));
+            }
         }
         items.push(entry.into());
     }
@@ -466,13 +470,108 @@ fn service_lines(service: &Service) -> Vec<String> {
         Service::Tls(tls) => vec![certificate(tls)],
         Service::Ssh { version } => vec![version.clone()],
         Service::Banner { text } => vec![text.clone()],
+        Service::Ipp(ipp) => printer_lines(ipp),
+        Service::Rtsp(rtsp) => stream_lines(rtsp),
+        Service::Smb(smb) => share_lines(smb),
+        Service::Rdp(rdp) => {
+            let mut lines = vec![format!("RDP · {}", rdp.security_label())];
+            lines.extend(rdp.certificate.as_ref().map(certificate));
+            lines
+        }
+        Service::Vnc(vnc) => desktop_lines(vnc),
     }
+}
+
+fn printer_lines(ipp: &Ipp) -> Vec<String> {
+    let mut lines = Vec::new();
+    lines.extend(ipp.name.as_ref().map(|name| format!("“{name}”")));
+    lines.extend(ipp.make_and_model.clone());
+    lines.extend(
+        ipp.location
+            .as_ref()
+            .map(|place| format!("Location: {place}")),
+    );
+    match &ipp.state {
+        Some(state) => lines.push(format!("IPP printer, {state}")),
+        None if lines.is_empty() => lines.push("IPP printer".to_owned()),
+        None => {}
+    }
+    lines
+}
+
+fn stream_lines(rtsp: &Rtsp) -> Vec<String> {
+    let mut status = format!("RTSP {}", rtsp.status);
+    if let Some(server) = &rtsp.server {
+        status = format!("{status} · {server}");
+    }
+    let mut lines = vec![status];
+    lines.extend(
+        rtsp.realm
+            .as_ref()
+            .map(|realm| format!("Login for “{realm}”")),
+    );
+    lines.extend(
+        rtsp.stream
+            .as_ref()
+            .map(|stream| format!("Stream “{stream}”")),
+    );
+    lines
+}
+
+fn share_lines(smb: &Smb) -> Vec<String> {
+    let signing = if smb.signing_required {
+        "signing required"
+    } else {
+        "signing optional"
+    };
+    let mut lines = vec![format!("SMB {} · {signing}", smb.dialect)];
+    match (&smb.computer, &smb.domain) {
+        (Some(computer), Some(domain)) => lines.push(format!("{computer} in {domain}")),
+        (Some(name), None) | (None, Some(name)) => lines.push(name.clone()),
+        (None, None) => {}
+    }
+    if let Some(dns) = &smb.dns_name
+        && smb
+            .computer
+            .as_ref()
+            .is_none_or(|computer| !dns.eq_ignore_ascii_case(computer))
+    {
+        lines.push(dns.clone());
+    }
+    lines.extend(
+        smb.windows
+            .as_ref()
+            .map(|version| format!("Windows {version}")),
+    );
+    lines
+}
+
+fn desktop_lines(vnc: &Vnc) -> Vec<String> {
+    let names = vnc.security_names();
+    let access = if names.is_empty() {
+        "turns connections away".to_owned()
+    } else {
+        names.join(", ")
+    };
+    vec![format!("VNC {} · {access}", vnc.version)]
 }
 
 fn tls_of(service: &Service) -> Option<&Tls> {
     match service {
         Service::Http(http) => http.tls.as_ref(),
         Service::Tls(tls) => Some(tls),
+        Service::Rdp(rdp) => rdp.certificate.as_ref(),
+        _ => None,
+    }
+}
+
+/// A warning for a desktop that anyone on the network can reach.
+fn exposure(palette: Palette, service: &Service) -> Option<(&'static str, iced::Color)> {
+    match service {
+        Service::Vnc(vnc) if vnc.open() => Some(("No password", palette.danger)),
+        Service::Rdp(rdp) if rdp.security == RdpSecurity::Standard => {
+            Some(("No TLS", palette.warning))
+        }
         _ => None,
     }
 }
@@ -673,6 +772,65 @@ mod tests {
         );
         assert_eq!(port_rows([80], None), [(80, PortState::Open)]);
         assert!(port_rows([], Some(&Change::Gone)).is_empty());
+    }
+
+    #[test]
+    fn printers_and_shares_get_readable_lines() {
+        let ipp = Ipp {
+            make_and_model: Some("HP LaserJet M404".to_owned()),
+            name: Some("Office".to_owned()),
+            location: None,
+            state: Some("idle".to_owned()),
+        };
+        assert_eq!(
+            printer_lines(&ipp),
+            ["“Office”", "HP LaserJet M404", "IPP printer, idle"]
+        );
+        assert_eq!(printer_lines(&Ipp::default()), ["IPP printer"]);
+        let smb = Smb {
+            dialect: "3.1.1".to_owned(),
+            signing_required: true,
+            computer: Some("DESK".to_owned()),
+            domain: Some("WORKGROUP".to_owned()),
+            dns_name: Some("desk".to_owned()),
+            windows: Some("10.0 build 22631".to_owned()),
+        };
+        assert_eq!(
+            share_lines(&smb),
+            [
+                "SMB 3.1.1 · signing required",
+                "DESK in WORKGROUP",
+                "Windows 10.0 build 22631"
+            ]
+        );
+    }
+
+    #[test]
+    fn open_desktops_are_flagged() {
+        let open = Service::Vnc(Vnc {
+            version: "3.8".to_owned(),
+            security: vec![1],
+        });
+        assert_eq!(
+            exposure(Palette::DARK, &open),
+            Some(("No password", Palette::DARK.danger))
+        );
+        let locked = Vnc {
+            version: "3.8".to_owned(),
+            security: vec![],
+        };
+        assert_eq!(desktop_lines(&locked), ["VNC 3.8 · turns connections away"]);
+        assert_eq!(exposure(Palette::DARK, &Service::Vnc(locked)), None);
+        let rtsp = Rtsp {
+            status: 401,
+            server: Some("Hikvision-Webs".to_owned()),
+            realm: Some("IP Camera(C6214)".to_owned()),
+            stream: None,
+        };
+        assert_eq!(
+            stream_lines(&rtsp),
+            ["RTSP 401 · Hikvision-Webs", "Login for “IP Camera(C6214)”"]
+        );
     }
 
     #[test]

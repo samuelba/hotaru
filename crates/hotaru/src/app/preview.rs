@@ -4,7 +4,7 @@
 use std::net::IpAddr;
 
 use hotaru_scan::history::{Change, Seen, Snapshot};
-use hotaru_scan::host::{Http, Mdns, NetBios, Ping, Service, Tls, Upnp};
+use hotaru_scan::host::{Http, Ipp, Mdns, NetBios, Ping, Service, Smb, Tls, Upnp};
 use hotaru_scan::{Host, HostPatch, Mac, ScanEvent};
 use hotaru_ui::Palette;
 use iced::Theme;
@@ -40,6 +40,27 @@ fn ports(host: &mut Host, open: &[u16]) {
     });
 }
 
+fn printer() -> Host {
+    let mut printer = host(23, 2.1, [0x30, 0x05, 0x5c, 9, 8, 7], "Brother");
+    ports(&mut printer, &[80, 443, 631, 9100]);
+    printer.apply(HostPatch::Mdns(Mdns {
+        name: Some("BRW30055C".to_owned()),
+        services: vec!["_ipp._tcp".to_owned()],
+        instance: Some("Brother HL-L2350DW".to_owned()),
+        model: Some("Brother HL-L2350DW series".to_owned()),
+    }));
+    printer.apply(HostPatch::Service {
+        port: 631,
+        service: Service::Ipp(Ipp {
+            make_and_model: Some("Brother HL-L2350DW series".to_owned()),
+            name: Some("Office printer".to_owned()),
+            location: Some("Study".to_owned()),
+            state: Some("idle".to_owned()),
+        }),
+    });
+    printer
+}
+
 fn network() -> Vec<Host> {
     let mut router = host(1, 0.6, [0xd8, 0x33, 0xb7, 1, 2, 3], "Sagemcom Broadband");
     ports(&mut router, &[53, 80, 443]);
@@ -66,6 +87,15 @@ fn network() -> Vec<Host> {
         model: Some("DS216+".to_owned()),
     }));
     nas.apply(HostPatch::Service {
+        port: 445,
+        service: Service::Smb(Smb {
+            dialect: "3.1.1".to_owned(),
+            computer: Some("HOMENAS".to_owned()),
+            domain: Some("WORKGROUP".to_owned()),
+            ..Smb::default()
+        }),
+    });
+    nas.apply(HostPatch::Service {
         port: 22,
         service: Service::Ssh {
             version: "SSH-2.0-OpenSSH_8.2".to_owned(),
@@ -86,14 +116,7 @@ fn network() -> Vec<Host> {
             }),
         }),
     });
-    let mut printer = host(23, 2.1, [0x30, 0x05, 0x5c, 9, 8, 7], "Brother");
-    ports(&mut printer, &[80, 443, 631, 9100]);
-    printer.apply(HostPatch::Mdns(Mdns {
-        name: Some("BRW30055C".to_owned()),
-        services: vec!["_ipp._tcp".to_owned()],
-        instance: Some("Brother HL-L2350DW".to_owned()),
-        model: Some("Brother HL-L2350DW series".to_owned()),
-    }));
+    let printer = printer();
     let mut speaker = host(41, 7.4, [0xb8, 0xe9, 0x37, 0x30, 0x4d, 0xce], "Sonos");
     ports(&mut speaker, &[1400]);
     speaker.apply(HostPatch::Upnp(Upnp {

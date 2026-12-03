@@ -122,7 +122,7 @@ async fn describe(ip: Ipv4Addr, port: u16, path: &str) -> Option<Upnp> {
     let response = tokio::time::timeout(DESCRIPTION_TIMEOUT, fetch)
         .await
         .ok()??;
-    Some(parse_description(&response.body))
+    Some(parse_description(&response.text()))
 }
 
 pub fn parse_description(xml: &str) -> Upnp {

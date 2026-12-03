@@ -1,7 +1,13 @@
-//! What runs behind an open port: a web page, a certificate, an SSH server or a greeting.
+//! What runs behind an open port: a web page, a certificate, a printer, a camera, a file
+//! share, a remote desktop, an SSH server or a greeting.
 
 pub mod http;
+pub mod ipp;
+pub mod rdp;
+pub mod rtsp;
+pub mod smb;
 pub mod tls;
+pub mod vnc;
 
 use std::net::IpAddr;
 use std::time::Duration;
@@ -32,6 +38,9 @@ pub async fn detect(ip: IpAddr, port: u16, timeout: Duration) -> Option<Service>
 }
 
 async fn detect_unbounded(ip: IpAddr, port: u16) -> Option<Service> {
+    if let Some(service) = ask(ip, port).await {
+        return Some(service);
+    }
     let connect = || TcpStream::connect(crate::scope::socket(ip, port));
     let host = crate::scope::url_host(ip);
     if TLS_PORTS.contains(&port) {
@@ -50,12 +59,28 @@ async fn detect_unbounded(ip: IpAddr, port: u16) -> Option<Service> {
     if !HTTP_PORTS.contains(&port)
         && let Some(greeting) = greeting(&mut stream).await
     {
+        if vnc::version(&greeting).is_some()
+            && let Some(vnc) = vnc::handshake(&mut stream, &greeting).await
+        {
+            return Some(Service::Vnc(vnc));
+        }
         return Some(classify_greeting(&greeting));
     }
     if let Some(response) = http::get(&mut stream, &host, "/").await {
         return Some(Service::Http(response.into_http()));
     }
     None
+}
+
+/// Protocols where the client speaks first, asked on the ports they usually have.
+async fn ask(ip: IpAddr, port: u16) -> Option<Service> {
+    match port {
+        631 => ipp::probe(ip, port).await.map(Service::Ipp),
+        554 | 8554 => rtsp::probe(ip, port).await.map(Service::Rtsp),
+        445 => smb::probe(ip, port).await.map(Service::Smb),
+        3389 => rdp::probe(ip, port).await.map(Service::Rdp),
+        _ => None,
+    }
 }
 
 async fn greeting(stream: &mut TcpStream) -> Option<String> {
@@ -182,6 +207,24 @@ mod tests {
                 text: "220 nas FTP server ready".to_owned()
             })
         );
+    }
+
+    #[tokio::test]
+    async fn vnc_greetings_lead_to_the_security_types() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.write_all(b"RFB 003.008\n").await.unwrap();
+            let mut reply = [0; 12];
+            socket.read_exact(&mut reply).await.unwrap();
+            socket.write_all(b"\x02\x01\x02").await.unwrap();
+        });
+        let Some(Service::Vnc(vnc)) = detect(LOCALHOST, port, Duration::from_secs(3)).await else {
+            panic!("expected VNC");
+        };
+        assert_eq!(vnc.version, "3.8");
+        assert!(vnc.open());
     }
 
     #[test]

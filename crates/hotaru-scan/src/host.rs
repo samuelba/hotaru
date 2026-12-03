@@ -136,6 +136,11 @@ pub enum Service {
     Tls(Tls),
     Ssh { version: String },
     Banner { text: String },
+    Ipp(Ipp),
+    Rtsp(Rtsp),
+    Smb(Smb),
+    Rdp(Rdp),
+    Vnc(Vnc),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -157,6 +162,114 @@ pub struct Tls {
     pub self_signed: bool,
 }
 
+/// What a printer says about itself over IPP.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Ipp {
+    pub make_and_model: Option<String>,
+    /// The name it was given, such as "Office printer".
+    pub name: Option<String>,
+    pub location: Option<String>,
+    /// Such as "idle" or "printing".
+    pub state: Option<String>,
+}
+
+/// What a streaming server, mostly a camera, answers over RTSP.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Rtsp {
+    pub status: u16,
+    pub server: Option<String>,
+    /// The realm it asks a login for, where cameras often put their model.
+    pub realm: Option<String>,
+    /// The name of the default stream.
+    pub stream: Option<String>,
+}
+
+/// A Windows file share, or Samba.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Smb {
+    /// The protocol version agreed on, such as "3.1.1".
+    pub dialect: String,
+    pub signing_required: bool,
+    /// The NetBIOS computer name.
+    pub computer: Option<String>,
+    /// The domain or workgroup.
+    pub domain: Option<String>,
+    pub dns_name: Option<String>,
+    /// The Windows version, such as "10.0 build 22631".
+    pub windows: Option<String>,
+}
+
+/// How a remote desktop server wants clients to prove who they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RdpSecurity {
+    /// Network Level Authentication: a login before the desktop is shown.
+    #[default]
+    Nla,
+    /// TLS, with the login screen shown to anyone.
+    Tls,
+    /// The original RDP encryption, without TLS.
+    Standard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Rdp {
+    pub security: RdpSecurity,
+    /// The certificate, whose subject is usually the computer's name.
+    pub certificate: Option<Tls>,
+}
+
+/// A VNC server and the ways it lets clients in.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Vnc {
+    /// The protocol version, such as "3.8".
+    pub version: String,
+    /// The security types offered, by their RFB numbers.
+    pub security: Vec<u8>,
+}
+
+impl Vnc {
+    const NONE: u8 = 1;
+
+    /// Whether anyone may connect without a password.
+    pub fn open(&self) -> bool {
+        self.security.contains(&Self::NONE)
+    }
+
+    /// The security types by name, each once.
+    pub fn security_names(&self) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        for &kind in &self.security {
+            let name = match kind {
+                Self::NONE => "no password",
+                2 => "VNC password",
+                5 | 6 => "RealVNC",
+                16 => "Tight",
+                17 | 113 | 117 => "UltraVNC",
+                18 => "TLS",
+                19 => "VeNCrypt",
+                20 => "SASL",
+                30 | 33 | 35 | 36 => "Apple",
+                _ => "other",
+            };
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+}
+
+impl Rdp {
+    pub fn security_label(&self) -> &'static str {
+        match self.security {
+            RdpSecurity::Nla => "NLA required",
+            RdpSecurity::Tls => "TLS without NLA",
+            RdpSecurity::Standard => "standard security",
+        }
+    }
+}
+
 impl Service {
     /// One line for a table cell.
     pub fn summary(&self) -> String {
@@ -176,7 +289,52 @@ impl Service {
             }
             Service::Tls(tls) => format!("TLS {}", tls.subject),
             Service::Ssh { version } | Service::Banner { text: version } => version.clone(),
+            Service::Ipp(ipp) => joined(
+                [&ipp.make_and_model, &ipp.location].into_iter().flatten(),
+                || "IPP printer".to_owned(),
+            ),
+            Service::Rtsp(rtsp) => joined(
+                [&rtsp.server, &rtsp.realm, &rtsp.stream]
+                    .into_iter()
+                    .flatten(),
+                || format!("RTSP {}", rtsp.status),
+            ),
+            Service::Smb(smb) => {
+                let mut parts = vec![format!("SMB {}", smb.dialect)];
+                parts.extend(smb.computer.clone());
+                parts.extend(
+                    smb.windows
+                        .as_ref()
+                        .map(|version| format!("Windows {version}")),
+                );
+                parts.join(" · ")
+            }
+            Service::Rdp(rdp) => {
+                let mut parts = vec![format!("RDP {}", rdp.security_label())];
+                parts.extend(rdp.certificate.as_ref().map(|tls| tls.subject.clone()));
+                parts.join(" · ")
+            }
+            Service::Vnc(vnc) => {
+                let names = vnc.security_names();
+                if names.is_empty() {
+                    format!("VNC {}", vnc.version)
+                } else {
+                    format!("VNC {} · {}", vnc.version, names.join(", "))
+                }
+            }
         }
+    }
+}
+
+fn joined<'a>(
+    parts: impl Iterator<Item = &'a String>,
+    fallback: impl FnOnce() -> String,
+) -> String {
+    let parts: Vec<&str> = parts.map(String::as_str).collect();
+    if parts.is_empty() {
+        fallback()
+    } else {
+        parts.join(" · ")
     }
 }
 
@@ -405,6 +563,10 @@ impl Host {
                 .as_ref()
                 .map(|netbios| netbios.name.as_str())
                 .filter(presentable))
+            .or(self.services().find_map(|service| match service {
+                Service::Smb(smb) => smb.computer.as_deref().filter(presentable),
+                _ => None,
+            }))
             .or(self.hostname.as_deref().filter(presentable))
     }
 
@@ -418,10 +580,21 @@ impl Host {
             })
         });
         upnp.or_else(|| self.mdns.as_ref()?.model.clone())
+            .or_else(|| {
+                self.services().find_map(|service| match service {
+                    Service::Ipp(ipp) => ipp.make_and_model.clone(),
+                    _ => None,
+                })
+            })
     }
 
     pub fn open_ports(&self) -> impl Iterator<Item = u16> + '_ {
         self.open.iter().map(|open| open.port)
+    }
+
+    /// What answered on the open ports.
+    pub fn services(&self) -> impl Iterator<Item = &Service> + '_ {
+        self.open.iter().filter_map(|open| open.service.as_ref())
     }
 }
 
@@ -558,6 +731,84 @@ mod tests {
             ..Upnp::default()
         }));
         assert_eq!(host.model().as_deref(), Some("Sonos Five"));
+    }
+
+    #[test]
+    fn services_name_and_model_the_host() {
+        let mut host = host();
+        host.apply(HostPatch::Ports {
+            open: vec![445, 631],
+            filtered: vec![],
+        });
+        host.apply(HostPatch::Service {
+            port: 445,
+            service: Service::Smb(Smb {
+                dialect: "3.1.1".to_owned(),
+                computer: Some("DESKTOP-1".to_owned()),
+                windows: Some("10.0 build 22631".to_owned()),
+                ..Smb::default()
+            }),
+        });
+        host.apply(HostPatch::Service {
+            port: 631,
+            service: Service::Ipp(Ipp {
+                make_and_model: Some("HP LaserJet M404".to_owned()),
+                ..Ipp::default()
+            }),
+        });
+        assert_eq!(host.name(), Some("DESKTOP-1"));
+        assert_eq!(host.model().as_deref(), Some("HP LaserJet M404"));
+        assert_eq!(
+            host.service(445).unwrap().summary(),
+            "SMB 3.1.1 · DESKTOP-1 · Windows 10.0 build 22631"
+        );
+    }
+
+    #[test]
+    fn new_services_summarise_in_one_line() {
+        assert_eq!(Service::Ipp(Ipp::default()).summary(), "IPP printer");
+        let rtsp = Rtsp {
+            status: 401,
+            ..Rtsp::default()
+        };
+        assert_eq!(Service::Rtsp(rtsp.clone()).summary(), "RTSP 401");
+        let rtsp = Rtsp {
+            server: Some("Hikvision-Webs".to_owned()),
+            realm: Some("IP Camera(C6214)".to_owned()),
+            ..rtsp
+        };
+        assert_eq!(
+            Service::Rtsp(rtsp).summary(),
+            "Hikvision-Webs · IP Camera(C6214)"
+        );
+        let rdp = Rdp {
+            security: RdpSecurity::Tls,
+            certificate: Some(Tls {
+                subject: "DESK".to_owned(),
+                ..Tls::default()
+            }),
+        };
+        assert_eq!(Service::Rdp(rdp).summary(), "RDP TLS without NLA · DESK");
+        let vnc = Vnc {
+            version: "3.8".to_owned(),
+            security: vec![30, 35, 2, 1],
+        };
+        assert!(vnc.open());
+        assert_eq!(
+            Service::Vnc(vnc).summary(),
+            "VNC 3.8 · Apple, VNC password, no password"
+        );
+    }
+
+    #[test]
+    fn services_keep_their_kind_in_json() {
+        let service = Service::Rdp(Rdp::default());
+        let json = serde_json::to_string(&service).unwrap();
+        assert_eq!(
+            json,
+            r#"{"kind":"rdp","security":"nla","certificate":null}"#
+        );
+        assert_eq!(serde_json::from_str::<Service>(&json).unwrap(), service);
     }
 
     #[test]
