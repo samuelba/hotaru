@@ -17,6 +17,7 @@ pub mod probe;
 pub mod resolve;
 pub mod scope;
 pub mod services;
+pub mod tailscale;
 pub mod targets;
 pub mod wol;
 
