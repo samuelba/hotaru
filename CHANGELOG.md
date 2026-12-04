@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/samuelba/hotaru/compare/v0.4.0...v0.5.0) (2026-12-04)
+
+
+### Features
+
+* **networks:** list the tailnet and the subnets it routes ([4d2e085](https://github.com/samuelba/hotaru/commit/4d2e0853832518f5dd3d40d85b1ef5f5626e2712))
+* **networks:** list the tailnet and the subnets it routes ([9bbaeef](https://github.com/samuelba/hotaru/commit/9bbaeef2e530bcfc5b02539c2d8d43d49e3645f2))
+
 ## [0.4.0](https://github.com/samuelba/hotaru/compare/v0.3.0...v0.4.0) (2026-12-03)
 
 
