@@ -173,6 +173,8 @@ struct Context {
     own: Vec<(IpAddr, Option<Mac>)>,
     neighbours: Neighbours,
     enriched: Mutex<HashSet<IpAddr>>,
+    /// The names tailscaled knows its peers by, which reverse DNS finds only with `MagicDNS`.
+    tailnet: HashMap<IpAddr, String>,
 }
 
 impl Context {
@@ -289,18 +291,7 @@ async fn sweep(mut spec: ScanSpec, events: mpsc::Sender<ScanEvent>) {
         tracing::debug!(%error, "cannot raise the open file limit");
     }
 
-    let mut pinger = None;
-    if spec.options.method.uses_icmp() {
-        let candidate = Pinger::new();
-        if candidate.is_available() {
-            pinger = Some(candidate);
-        } else {
-            let _ = events
-                .send(ScanEvent::Warning(Warning::IcmpUnavailable))
-                .await;
-            spec.options.method = Method::Tcp;
-        }
-    }
+    let pinger = pinger(&mut spec, &events).await;
     let machine = interfaces::Machine::read();
     if !addresses.is_empty() && !machine.is_local(&spec.targets) {
         let _ = events.send(ScanEvent::Warning(Warning::Remote)).await;
@@ -322,6 +313,7 @@ async fn sweep(mut spec: ScanSpec, events: mpsc::Sender<ScanEvent>) {
         sockets: Semaphore::new(spec.options.max_sockets.max(16)),
         neighbours: Neighbours::default(),
         enriched: Mutex::new(HashSet::new()),
+        tailnet: tailnet_names(&spec).await,
         own,
         pinger,
         events,
@@ -385,6 +377,37 @@ async fn sweep(mut spec: ScanSpec, events: mpsc::Sender<ScanEvent>) {
         }
     }
     while enrichment.join_next().await.is_some() {}
+}
+
+/// The pinger, when the scan pings and this process may; otherwise the scan knocks instead and
+/// says why.
+async fn pinger(spec: &mut ScanSpec, events: &mpsc::Sender<ScanEvent>) -> Option<Pinger> {
+    if !spec.options.method.uses_icmp() {
+        return None;
+    }
+    let pinger = Pinger::new();
+    if pinger.is_available() {
+        return Some(pinger);
+    }
+    let _ = events
+        .send(ScanEvent::Warning(Warning::IcmpUnavailable))
+        .await;
+    spec.options.method = Method::Tcp;
+    None
+}
+
+/// The names tailscaled knows the scanned peers by, when names are looked up and the scan reaches
+/// into the tailnet.
+async fn tailnet_names(spec: &ScanSpec) -> HashMap<IpAddr, String> {
+    if !spec.options.resolve_names || !crate::tailscale::reaches_tailnet(&spec.targets) {
+        return HashMap::new();
+    }
+    tokio::task::spawn_blocking(crate::tailscale::Tailnet::read)
+        .await
+        .ok()
+        .flatten()
+        .map(|tailnet| tailnet.names())
+        .unwrap_or_default()
 }
 
 /// Sends a probed host on, and looks closer at it when it is there.
@@ -612,9 +635,14 @@ async fn probe_host(context: Arc<Context>, ip: IpAddr, mac: Option<Mac>) -> Host
 async fn enrich(context: Arc<Context>, ip: IpAddr) {
     let options = &context.spec.options;
     let name = async {
-        if options.resolve_names
-            && let Some(name) = resolve::reverse(ip, NAME_TIMEOUT).await
-        {
+        if !options.resolve_names {
+            return;
+        }
+        let name = match context.tailnet.get(&ip) {
+            Some(name) => Some(name.clone()),
+            None => resolve::reverse(ip, NAME_TIMEOUT).await,
+        };
+        if let Some(name) = name {
             context.update(ip, HostPatch::Hostname(name)).await;
         }
     };

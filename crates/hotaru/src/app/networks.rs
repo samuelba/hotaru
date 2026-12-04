@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use hotaru_scan::interfaces::{self, Changes, Network};
+use hotaru_scan::tailscale::{Route, Tailnet};
 use iced::futures::{SinkExt as _, Stream};
 use tokio::sync::mpsc;
 
@@ -12,17 +13,45 @@ use tokio::sync::mpsc;
 /// Joining a network is a burst of them: the link comes up, the lease arrives, routes follow.
 const SETTLE: Duration = Duration::from_millis(500);
 
+/// What the sidebar lists under Networks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Networks {
+    /// This machine's own networks, the default one first.
+    pub local: Vec<Network>,
+    pub tailnet: Option<Tailnet>,
+}
+
+impl Networks {
+    /// The subnets the tailnet routes, leaving out those this machine is on itself.
+    pub fn routes(&self) -> impl Iterator<Item = &Route> {
+        self.tailnet
+            .iter()
+            .flat_map(|tailnet| &tailnet.routes)
+            .filter(|route| {
+                let targets = route.targets();
+                !self
+                    .local
+                    .iter()
+                    .any(|network| network.covered_by(&targets))
+            })
+    }
+}
+
 /// The networks to list now, leaving out the bridges of containers and virtual machines.
-pub fn current() -> Vec<Network> {
-    interfaces::networks()
-        .into_iter()
-        .filter(|network| !is_virtual(&network.interface))
-        .collect()
+pub fn current() -> Networks {
+    Networks {
+        local: interfaces::networks()
+            .into_iter()
+            .filter(|network| !is_virtual(&network.interface))
+            .collect(),
+        tailnet: Tailnet::read(),
+    }
 }
 
 /// The networks each time the kernel announces a change, while the stream is polled. They may
-/// be the same as before: a route can change without changing a network.
-pub fn changes() -> impl Stream<Item = Vec<Network>> {
+/// be the same as before: a route can change without changing a network. Tailscale's routes to
+/// its peers change with the tailnet, so its devices coming and going are heard too.
+pub fn changes() -> impl Stream<Item = Networks> {
     iced::stream::channel(1, async |mut output| {
         let changes = match Changes::new() {
             Ok(changes) => changes,
@@ -90,6 +119,20 @@ pub fn initial(last: Option<&str>, last_was_network: bool, networks: &[Network])
     };
     let targets = follow(&targets, following, networks).unwrap_or(targets);
     (targets, following)
+}
+
+/// The lines the sidebar shows under the tailnet: how many devices it has and this machine's
+/// address on it.
+pub fn tailnet_details(tailnet: &Tailnet) -> Vec<String> {
+    let devices = match tailnet.peers.len() {
+        1 => "1 device".to_owned(),
+        count => format!("{count} devices"),
+    };
+    let mut details = vec![devices];
+    if let Some(address) = tailnet.address {
+        details.push(format!("This machine {address}"));
+    }
+    details
 }
 
 /// The lines the sidebar shows under a network's name: its subnet, then its gateway and its DNS
@@ -222,6 +265,35 @@ mod tests {
         assert_eq!(
             details(&network),
             ["192.168.1.0/24", "DNS 192.168.1.2, 2001:db8::53"]
+        );
+    }
+
+    fn route(network: &str, prefix: u8) -> Route {
+        Route {
+            network: network.parse().unwrap(),
+            prefix,
+            via: "nas".to_owned(),
+        }
+    }
+
+    #[test]
+    fn subnets_routed_over_the_tailnet_are_listed_away_from_them() {
+        let networks = Networks {
+            local: vec![network("wlan0", "192.168.1.5")],
+            tailnet: Some(Tailnet {
+                address: Some("100.90.7.44".parse().unwrap()),
+                peers: Vec::new(),
+                routes: vec![route("192.168.0.0", 24), route("192.168.1.0", 24)],
+            }),
+        };
+        let routes: Vec<String> = networks
+            .routes()
+            .map(|route| route.target().to_string())
+            .collect();
+        assert_eq!(routes, ["192.168.0.0/24"]);
+        assert_eq!(
+            tailnet_details(networks.tailnet.as_ref().unwrap()),
+            ["0 devices", "This machine 100.90.7.44"]
         );
     }
 

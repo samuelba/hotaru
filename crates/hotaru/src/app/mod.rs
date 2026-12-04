@@ -22,12 +22,12 @@ use std::time::{Duration, Instant};
 use hotaru_scan::device::Known;
 use hotaru_scan::export::{self, Format, Row};
 use hotaru_scan::history::Snapshot;
-use hotaru_scan::interfaces::Network;
 use hotaru_scan::{Mac, ScanEvent, ScanSpec, Targets};
 use hotaru_ui::{Palette, Scheme};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{operation, scrollable};
 use iced::{Subscription, Task, Theme, window};
+use networks::Networks;
 use tokio_util::sync::CancellationToken;
 
 use crate::desktop::ipc::Request;
@@ -144,7 +144,7 @@ pub enum Message {
     /// Puts this network's targets on the target line.
     UseNetwork(String),
     /// The machine's networks, read again after the kernel announced a change.
-    NetworksChanged(Vec<Network>),
+    NetworksChanged(Networks),
     /// Reads the machine's networks again, as asked.
     RefreshNetworks,
     UseRange(usize),
@@ -213,7 +213,7 @@ pub struct App {
     theme: Theme,
     targets: String,
     parsed: Result<Targets, String>,
-    networks: Vec<Network>,
+    networks: Networks,
     /// The targets are a network as the sidebar offers it, so they change with the network.
     following: bool,
     known: Known,
@@ -261,7 +261,7 @@ impl App {
         let (targets, following) = networks::initial(
             settings.last_targets.as_deref(),
             settings.last_was_network,
-            &networks,
+            &networks.local,
         );
         let card = (!settings.notice_read).then_some(Card::Notice);
         let palette = Palette::DARK;
@@ -577,14 +577,14 @@ impl App {
 
     fn set_targets(&mut self, text: String) {
         self.parsed = parse(&text);
-        self.following = networks::is_network(&text, &self.networks);
+        self.following = networks::is_network(&text, &self.networks.local);
         self.targets = text;
     }
 
     /// Lists the `networks` the machine is on now. When the targets were a network the machine
     /// left, they move to the default one. Only a refresh the user `asked` for says when nothing
     /// changed.
-    fn networks_changed(&mut self, networks: Vec<Network>, asked: bool) {
+    fn networks_changed(&mut self, networks: Networks, asked: bool) {
         if networks == self.networks {
             if asked {
                 self.notify("The networks are as listed.".to_owned(), false);
@@ -592,10 +592,11 @@ impl App {
             return;
         }
         self.networks = networks;
-        let Some(targets) = networks::follow(&self.targets, self.following, &self.networks) else {
+        let Some(targets) = networks::follow(&self.targets, self.following, &self.networks.local)
+        else {
             return;
         };
-        if let Some(network) = self.networks.first() {
+        if let Some(network) = self.networks.local.first() {
             let note = format!("Now on {}: {targets}", network.interface);
             self.notify(note, false);
         }
@@ -846,7 +847,7 @@ impl App {
         let Some(IpAddr::V4(ip)) = ip else {
             return None;
         };
-        self.networks.iter().find_map(|network| {
+        self.networks.local.iter().find_map(|network| {
             let broadcast = hotaru_scan::wol::broadcast_of(network.address, network.prefix);
             (hotaru_scan::wol::broadcast_of(ip, network.prefix) == broadcast).then_some(broadcast)
         })

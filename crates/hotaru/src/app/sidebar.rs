@@ -30,7 +30,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .align_y(Alignment::Center)
     ]
     .spacing(space::XS);
-    for network in &app.networks {
+    for network in &app.networks.local {
         let target = network.target().to_string();
         let icon = if network.wireless {
             Icon::Wifi
@@ -47,7 +47,33 @@ pub fn view(app: &App) -> Element<'_, Message> {
             None,
         ));
     }
-    if app.networks.is_empty() {
+    if let Some(tailnet) = &app.networks.tailnet
+        && let Some(targets) = tailnet.targets()
+    {
+        let target = targets.to_string();
+        list = list.push(entry(
+            palette,
+            Icon::Secure,
+            "Tailscale".to_owned(),
+            networks::tailnet_details(tailnet),
+            current == target,
+            Message::UseNetwork(target),
+            None,
+        ));
+    }
+    for route in app.networks.routes() {
+        let target = route.target().to_string();
+        list = list.push(entry(
+            palette,
+            Icon::Secure,
+            "Tailscale subnet".to_owned(),
+            vec![target.clone(), format!("Via {}", route.via)],
+            current == target,
+            Message::UseNetwork(target),
+            None,
+        ));
+    }
+    if app.networks.local.is_empty() && app.networks.tailnet.is_none() {
         list = list.push(hint(palette, "No network is up."));
     }
 

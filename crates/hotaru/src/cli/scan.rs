@@ -195,6 +195,24 @@ pub fn networks() {
             network.target()
         );
     }
+    let Some(tailnet) = hotaru_scan::tailscale::Tailnet::read() else {
+        return;
+    };
+    if let Some(targets) = tailnet.targets() {
+        let own = tailnet
+            .address
+            .map(|address| address.to_string())
+            .unwrap_or_default();
+        println!("{:<12} {own}  → {targets}", "tailscale");
+    }
+    for route in &tailnet.routes {
+        println!(
+            "{:<12} via {}  → {}",
+            "tailscale",
+            route.via,
+            route.target()
+        );
+    }
 }
 
 pub fn wake(mac: &str, broadcast: Option<std::net::Ipv4Addr>) -> anyhow::Result<()> {
