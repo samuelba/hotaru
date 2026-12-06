@@ -1,0 +1,335 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="12 14 104 104">
+  <defs>
+    <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7f5f0"/>
+      <stop offset="1" stop-color="#dcd6ca"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2e37"/>
+      <stop offset="1" stop-color="#16181d"/>
+    </linearGradient>
+    <linearGradient id="night" gradientUnits="userSpaceOnUse" x1="0" y1="24" x2="0" y2="104">
+      <stop offset="0" stop-color="#2a2e37"/>
+      <stop offset="1" stop-color="#16181d"/>
+    </linearGradient>
+    <linearGradient id="tail" gradientUnits="userSpaceOnUse" x1="26" y1="0" x2="92" y2="0">
+      <stop offset="0" stop-color="#e4572e" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#f08a4b"/>
+    </linearGradient>
+    <radialGradient id="ember">
+      <stop offset="0" stop-color="#ffe7a8"/>
+      <stop offset="0.35" stop-color="#ffc861"/>
+      <stop offset="1" stop-color="#e4572e"/>
+    </radialGradient>
+    <radialGradient id="light">
+      <stop offset="0" stop-color="#fffaf0"/>
+      <stop offset="0.45" stop-color="#ffe7a8"/>
+      <stop offset="1" stop-color="#ffc861"/>
+    </radialGradient>
+    <filter id="halo" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="2.6"/>
+    </filter>
+  </defs>
+  <!-- shadow, frame and the screen: the night network -->
+  <rect x="14" y="20" width="100" height="96" rx="13" fill="#000" opacity="0.18"/>
+  <rect x="14" y="16" width="100" height="96" rx="13" fill="url(#frame)"/>
+  <rect x="22" y="24" width="84" height="80" rx="6" fill="url(#screen)"/>
+  <!-- the firefly's flight -->
+  <path class="trail" d="M26 78 C38 98.5 64.5 101.5 83 85.5 C101.5 69.5 90 51 67 36.5" fill="none"
+    stroke="url(#tail)" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="3.4 4"/>
+  <!-- a cover in the screen's colour that pulls back right behind the firefly -->
+  <path class="cover" d="M26 78 C38 98.5 64.5 101.5 83 85.5 C101.5 69.5 90 51 67 36.5" pathLength="100"
+    fill="none" stroke="url(#night)" stroke-width="5" stroke-linecap="square"
+    stroke-dasharray="100 100" stroke-dashoffset="-100"/>
+  <!-- the hosts, still dark -->
+  <g fill="#3a3f4b">
+    <circle class="dot" cx="36" cy="46" r="2.8"/>
+    <circle class="dot" cx="50" cy="46" r="2.8"/>
+    <circle class="dot" cx="64" cy="46" r="2.8"/>
+    <circle class="dot" cx="78" cy="46" r="2.8"/>
+    <circle class="dot" cx="92" cy="46" r="2.8"/>
+    <circle class="dot" cx="36" cy="60" r="2.8"/>
+    <circle class="dot" cx="50" cy="60" r="2.8"/>
+    <circle class="dot" cx="64" cy="60" r="2.8"/>
+    <circle class="dot" cx="78" cy="60" r="2.8"/>
+    <circle class="dot" cx="92" cy="60" r="2.8"/>
+    <circle class="dot" cx="36" cy="74" r="2.8"/>
+    <circle class="dot" cx="50" cy="74" r="2.8"/>
+    <circle class="dot" cx="64" cy="74" r="2.8"/>
+    <circle class="dot" cx="78" cy="74" r="2.8"/>
+    <circle class="dot" cx="92" cy="74" r="2.8"/>
+    <circle class="dot" cx="36" cy="88" r="2.8"/>
+    <circle class="dot" cx="50" cy="88" r="2.8"/>
+    <circle class="dot" cx="64" cy="88" r="2.8"/>
+    <circle class="dot" cx="78" cy="88" r="2.8"/>
+    <circle class="dot" cx="92" cy="88" r="2.8"/>
+  </g>
+  <!-- the hosts that answered, in the order the firefly passes them -->
+  <g class="lit lit-1">
+    <circle cx="36" cy="88" r="8.6" fill="#e4572e" opacity="0.6" filter="url(#halo)"/>
+    <circle cx="36" cy="88" r="4.8" fill="url(#ember)"/>
+  </g>
+  <g class="lit lit-2">
+    <circle cx="78" cy="88" r="8.6" fill="#e4572e" opacity="0.6" filter="url(#halo)"/>
+    <circle cx="78" cy="88" r="4.8" fill="url(#ember)"/>
+  </g>
+  <g class="lit lit-3">
+    <circle cx="92" cy="60" r="8.6" fill="#e4572e" opacity="0.6" filter="url(#halo)"/>
+    <circle cx="92" cy="60" r="4.8" fill="url(#ember)"/>
+  </g>
+  <g class="lit lit-4">
+    <circle cx="78" cy="46" r="8.6" fill="#e4572e" opacity="0.6" filter="url(#halo)"/>
+    <circle cx="78" cy="46" r="4.8" fill="url(#ember)"/>
+  </g>
+  <!-- the firefly -->
+  <g class="fly">
+    <circle class="glow" cx="67" cy="36.5" r="10" fill="#ffc861" opacity="0.6" filter="url(#halo)"/>
+    <circle cx="67" cy="36.5" r="5.6" fill="url(#light)"/>
+  </g>
+  <style>
+    .fly {
+      transform-box: view-box;
+      animation: hotaru-fly 5s linear infinite;
+    }
+
+    .glow {
+      animation: hotaru-blink 2.5s ease-in-out infinite;
+    }
+
+    .cover {
+      animation: hotaru-draw 5s linear infinite;
+    }
+
+    .trail {
+      animation: hotaru-fade 5s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+    }
+
+    .lit {
+      transform-box: view-box;
+    }
+
+    .lit-1 {
+      transform-origin: 36px 88px;
+      animation: hotaru-lit-1 5s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+    }
+
+    .lit-2 {
+      transform-origin: 78px 88px;
+      animation: hotaru-lit-2 5s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+    }
+
+    .lit-3 {
+      transform-origin: 92px 60px;
+      animation: hotaru-lit-3 5s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+    }
+
+    .lit-4 {
+      transform-origin: 78px 46px;
+      animation: hotaru-lit-4 5s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .fly,
+      .glow,
+      .trail,
+      .lit {
+        animation: none;
+      }
+
+      .cover {
+        display: none;
+      }
+    }
+
+    @keyframes hotaru-fly {
+      0% {
+        opacity: 0;
+        transform: translate(-41px, 41.5px);
+      }
+      6% {
+        opacity: 1;
+        transform: translate(-41px, 41.5px);
+      }
+      11.1% { transform: translate(-39.6px, 43.7px); }
+      14.1% { transform: translate(-37.3px, 46.8px); }
+      17.6% { transform: translate(-32.8px, 51.3px); }
+      20.3% { transform: translate(-27.5px, 54.9px); }
+      22.6% { transform: translate(-21.6px, 57.4px); }
+      24.7% { transform: translate(-15.3px, 58.9px); }
+      26.7% { transform: translate(-9px, 59.2px); }
+      28.6% { transform: translate(-2.6px, 58.4px); }
+      30.4% { transform: translate(3.5px, 56.6px); }
+      32.2% { transform: translate(9.3px, 53.8px); }
+      34% { transform: translate(14.6px, 50.2px); }
+      35.8% { transform: translate(19.3px, 45.8px); }
+      37.6% { transform: translate(23px, 40.6px); }
+      39.4% { transform: translate(25px, 34.5px); }
+      41.3% { transform: translate(24.8px, 28.1px); }
+      43.3% { transform: translate(22.7px, 22.1px); }
+      45.4% { transform: translate(19.3px, 16.7px); }
+      47.7% { transform: translate(15.1px, 11.8px); }
+      50.4% { transform: translate(10.4px, 7.5px); }
+      53.9% { transform: translate(5.3px, 3.6px); }
+      55.7% { transform: translate(3.2px, 2.1px); }
+      58.4% { transform: translate(1.1px, 0.7px); }
+      62%,
+      95% {
+        transform: translate(0, 0);
+      }
+      82% {
+        opacity: 1;
+      }
+      94% {
+        opacity: 0;
+      }
+      96%,
+      100% {
+        opacity: 0;
+        transform: translate(-41px, 41.5px);
+      }
+    }
+
+    @keyframes hotaru-draw {
+      0%,
+      6% { stroke-dashoffset: 0; }
+      11.1% { stroke-dashoffset: -2; }
+      14.1% { stroke-dashoffset: -5; }
+      17.6% { stroke-dashoffset: -10; }
+      20.3% { stroke-dashoffset: -15; }
+      22.6% { stroke-dashoffset: -20; }
+      24.7% { stroke-dashoffset: -25; }
+      26.7% { stroke-dashoffset: -30; }
+      28.6% { stroke-dashoffset: -35; }
+      30.4% { stroke-dashoffset: -40; }
+      32.2% { stroke-dashoffset: -45; }
+      34% { stroke-dashoffset: -50; }
+      35.8% { stroke-dashoffset: -55; }
+      37.6% { stroke-dashoffset: -60; }
+      39.4% { stroke-dashoffset: -65; }
+      41.3% { stroke-dashoffset: -70; }
+      43.3% { stroke-dashoffset: -75; }
+      45.4% { stroke-dashoffset: -80; }
+      47.7% { stroke-dashoffset: -85; }
+      50.4% { stroke-dashoffset: -90; }
+      53.9% { stroke-dashoffset: -95; }
+      55.7% { stroke-dashoffset: -97; }
+      58.4% { stroke-dashoffset: -99; }
+      62%,
+      95% { stroke-dashoffset: -100; }
+      96%,
+      100% { stroke-dashoffset: 0; }
+    }
+
+    @keyframes hotaru-fade {
+      0%,
+      82% {
+        opacity: 1;
+      }
+      94%,
+      97% {
+        opacity: 0;
+      }
+      100% {
+        opacity: 1;
+      }
+    }
+
+    @keyframes hotaru-blink {
+      0%,
+      100% {
+        opacity: 0.6;
+      }
+      50% {
+        opacity: 0.95;
+      }
+    }
+
+    @keyframes hotaru-lit-1 {
+      0%,
+      17% {
+        opacity: 0;
+        transform: scale(0.6);
+      }
+      20% {
+        opacity: 1;
+        transform: scale(1.35);
+      }
+      27%,
+      82% {
+        opacity: 1;
+        transform: scale(1);
+      }
+      94%,
+      100% {
+        opacity: 0;
+        transform: scale(1);
+      }
+    }
+
+    @keyframes hotaru-lit-2 {
+      0%,
+      32% {
+        opacity: 0;
+        transform: scale(0.6);
+      }
+      35% {
+        opacity: 1;
+        transform: scale(1.35);
+      }
+      42%,
+      82% {
+        opacity: 1;
+        transform: scale(1);
+      }
+      94%,
+      100% {
+        opacity: 0;
+        transform: scale(1);
+      }
+    }
+
+    @keyframes hotaru-lit-3 {
+      0%,
+      41.5% {
+        opacity: 0;
+        transform: scale(0.6);
+      }
+      44.5% {
+        opacity: 1;
+        transform: scale(1.35);
+      }
+      51.5%,
+      82% {
+        opacity: 1;
+        transform: scale(1);
+      }
+      94%,
+      100% {
+        opacity: 0;
+        transform: scale(1);
+      }
+    }
+
+    @keyframes hotaru-lit-4 {
+      0%,
+      48.5% {
+        opacity: 0;
+        transform: scale(0.6);
+      }
+      51.5% {
+        opacity: 1;
+        transform: scale(1.35);
+      }
+      58.5%,
+      82% {
+        opacity: 1;
+        transform: scale(1);
+      }
+      94%,
+      100% {
+        opacity: 0;
+        transform: scale(1);
+      }
+    }
+  </style>
+</svg>
