@@ -1,7 +1,7 @@
 <h1 align="center">Hotaru</h1>
 
 <p align="center">
-  <img src="packaging/icons/hicolor/scalable/apps/dev.samuelba.Hotaru.svg" width="96" alt="Hotaru logo">
+  <img src="docs/hotaru-logo.svg" width="96" alt="Hotaru logo">
 </p>
 
 <p align="center">
