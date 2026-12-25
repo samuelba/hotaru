@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.1](https://github.com/samuelba/hotaru/compare/v0.5.0...v0.5.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **deps:** bump serde_json and yanked crates to clear cargo-deny advisories ([992369d](https://github.com/samuelba/hotaru/commit/992369d69ea235b205ab2ea318c46aac3d5473ba))
+* find the latest release with wget2 when installing ([7fbab52](https://github.com/samuelba/hotaru/commit/7fbab525253a4f1da91b51f4c9999b80fd47c588))
+* find the latest release with wget2 when installing ([ba23b77](https://github.com/samuelba/hotaru/commit/ba23b7735526b29ed5ae62d6e6834d5d4a12b651))
+
 ## [0.5.0](https://github.com/samuelba/hotaru/compare/v0.4.0...v0.5.0) (2026-12-04)
 
 
